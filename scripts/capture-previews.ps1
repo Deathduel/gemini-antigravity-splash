@@ -15,7 +15,7 @@ $mechaSrc = Get-Content (Join-Path $root "themes\cyber-mecha-v1\index.html") -Ra
 $mechaHead = @'
 <style>
   .shutter { display: none !important; }
-  .reactor-wrap, .telemetry-panel, .clamp-arm, .log-item { transition: none !important; opacity: 1 !important; transform: none !important; }
+  #introLayer, .reactor-wrap, .telemetry-panel, .clamp-arm, .log-item { transition: none !important; opacity: 1 !important; transform: none !important; }
   .subtitle-bar { transition: none !important; opacity: 1 !important; }
 </style>
 <script>
