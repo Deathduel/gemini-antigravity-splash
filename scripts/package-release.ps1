@@ -45,12 +45,21 @@ if ($LASTEXITCODE -ne 0) { throw "esbuild server bundle failed" }
 
 # Add one-click release installer & uninstaller scripts at root of zip
 $releaseInstall = @'
+param([switch]$NoAutoStart)
 $ErrorActionPreference = "Stop"
 $dest = "$env:USERPROFILE\.gemini\config\plugins\antigravity-splash"
-New-Item -ItemType Directory -Force -Path $dest | Out-Null
+$dataDir = "$env:USERPROFILE\.gemini\antigravity\plugin_data\antigravity-splash"
+Get-Process -Name "agy-splash-launcher" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 250
+New-Item -ItemType Directory -Force -Path $dest, $dataDir | Out-Null
 Copy-Item "$PSScriptRoot\*" $dest -Recurse -Force -Exclude "install.ps1","uninstall.ps1"
-Write-Host "Installed Antigravity Cyber Splash plugin to: $dest"
-Write-Host "Open Antigravity -> Sidebar -> Cyber Splash to preview or enable auto-start."
+$exe = Join-Path $dest "launcher\bin\agy-splash-launcher.exe"
+if (-not $NoAutoStart) {
+    Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "AntigravityCyberSplash" -Value "`"$exe`" --daemon"
+}
+Start-Process -FilePath $exe -ArgumentList "--data-dir","`"$dataDir`"" -WorkingDirectory (Split-Path -Parent $exe)
+Write-Host "Installed Gemini Antigravity Cyber Splash to: $dest"
+Write-Host "Tray daemon started (auto-start enabled). Open Antigravity -> Sidebar -> Cyber Splash to customize."
 '@
 Set-Content -Path (Join-Path $stageDir "install.ps1") -Value $releaseInstall -Encoding UTF8
 Copy-Item (Join-Path $root "scripts\uninstall.ps1") (Join-Path $stageDir "uninstall.ps1") -Force

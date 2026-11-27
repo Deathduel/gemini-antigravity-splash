@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Antigravity Cyber Splash Control</title>
+<title>Antigravity Cyber Splash Control v1.1</title>
 <style>
   :root {
     --bg: var(--color-background-primary, #0b1019);
@@ -13,6 +13,7 @@
     --border: var(--color-border-primary, rgba(0, 240, 255, 0.22));
     --cyan: #00f0ff;
     --pink: #ff2a6d;
+    --amber: #ffb000;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -29,6 +30,10 @@
     font-size: 16px; letter-spacing: 1.5px; text-transform: uppercase;
     display: flex; align-items: center; gap: 8px;
   }
+  .ver-pill {
+    font-size: 10px; padding: 2px 6px; border-radius: 4px;
+    border: 1px solid rgba(0,240,255,0.4); color: var(--cyan); font-weight: 700;
+  }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
   .badge {
     font-size: 11px; padding: 3px 10px; border-radius: 999px;
@@ -39,14 +44,8 @@
     background: var(--bg2); border: 1px solid var(--border);
     border-radius: 10px; padding: 14px; margin-bottom: 14px;
   }
-  .section-head {
-    display: flex; align-items: center; justify-content: space-between;
-    margin-bottom: 12px; gap: 10px;
-  }
-  .section-title {
-    font-size: 12px; font-weight: 700; letter-spacing: 1.2px;
-    text-transform: uppercase; color: var(--fg2);
-  }
+  .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 10px; }
+  .section-title { font-size: 12px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--fg2); }
   .theme-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
   .theme-card {
     position: relative; text-align: left; cursor: pointer; background: transparent; color: var(--fg);
@@ -71,38 +70,45 @@
   }
   .del-btn:hover { background: rgba(255,42,109,0.16); }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+  .row-3 { display: grid; grid-template-columns: 1.2fr 0.8fr 0.8fr; gap: 10px; margin-bottom: 10px; }
   .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
   .field label { font-size: 12px; color: var(--fg2); display: flex; justify-content: space-between; }
   .inline-input { display: flex; gap: 8px; }
-  input[type="text"], select {
+  input[type="text"], input[type="time"], select {
     background: var(--bg); color: var(--fg); border: 1px solid var(--border);
     border-radius: 6px; padding: 7px 10px; font-size: 12.5px; width: 100%;
   }
   input[type="color"] { width: 100%; height: 32px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; }
   input[type="range"] { width: 100%; accent-color: var(--cyan); }
-  .checks { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 12px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
   .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   button.btn {
     cursor: pointer; border-radius: 7px; padding: 8px 14px; font-size: 12.5px; font-weight: 600;
-    border: 1px solid var(--border); background: var(--bg); color: var(--fg); transition: all 0.15s;
-    white-space: nowrap;
+    border: 1px solid var(--border); background: var(--bg); color: var(--fg); transition: all 0.15s; white-space: nowrap;
   }
   button.btn:hover { border-color: var(--cyan); color: var(--cyan); }
+  button.btn:disabled { opacity: 0.55; cursor: not-allowed; }
   button.btn.primary {
     background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(255, 42, 109, 0.22));
     border-color: var(--cyan); color: var(--fg);
   }
   button.btn.accent { border-color: rgba(0,240,255,0.55); color: var(--cyan); }
+  button.btn.amber { border-color: rgba(255,176,0,0.55); color: var(--amber); }
   button.btn.danger:hover { border-color: var(--pink); color: var(--pink); }
+  .sub-box {
+    background: rgba(0, 240, 255, 0.04);
+    border: 1px dashed rgba(0, 240, 255, 0.28);
+    border-radius: 8px; padding: 12px; margin: 10px 0 12px;
+  }
+  .sub-box-title { font-size: 11.5px; font-weight: 700; color: var(--cyan); letter-spacing: 0.8px; margin-bottom: 9px; }
   .hint { font-size: 11.5px; color: var(--fg2); margin-top: 8px; }
-  .ambient-extra { display: none; }
-  .ambient-extra.show { display: block; }
+  .extra-block { display: none; }
+  .extra-block.show { display: grid; }
   .toast {
     position: fixed; bottom: 16px; right: 16px; background: #0d1624; color: var(--cyan);
     border: 1px solid var(--cyan); border-radius: 8px; padding: 8px 14px; font-size: 12px;
-    opacity: 0; pointer-events: none; transform: translateY(8px); transition: all 0.2s ease;
-    z-index: 99;
+    opacity: 0; pointer-events: none; transform: translateY(8px); transition: all 0.2s ease; z-index: 99;
   }
   .toast.show { opacity: 1; transform: translateY(0); }
   .toast.error { color: var(--pink); border-color: var(--pink); }
@@ -110,14 +116,12 @@
 </head>
 <body>
   <div class="header">
-    <h1><span class="dot"></span>Antigravity Cyber Splash</h1>
+    <h1><span class="dot"></span>Antigravity Cyber Splash <span class="ver-pill">v1.1</span></h1>
     <span class="badge" id="daemonBadge">检测中...</span>
   </div>
 
   <div class="section">
-    <div class="section-head">
-      <div class="section-title">01 // 即时控制</div>
-    </div>
+    <div class="section-head"><div class="section-title">01 // 即时控制（播放时支持按 Esc 键或点击右上角秒跳）</div></div>
     <div class="actions">
       <button class="btn primary" id="playNowBtn">▶ 立即播放开机动画</button>
       <button class="btn accent" id="importAnimBtn">📂 导入新开机动画（视频/GIF/图片/HTML）</button>
@@ -126,7 +130,7 @@
       <button class="btn danger" id="exitDaemonBtn">✕ 停止托盘守护</button>
       <button class="btn danger" id="uninstallBtn">🗑 彻底卸载插件</button>
     </div>
-    <div class="hint">动画播完后自动平滑淡出并彻底消失（不留浮层）。支持一键导入任意 MP4 / WebM / GIF / WebP / PNG / SVG / HTML 随时替换。</div>
+    <div class="hint">Per-Monitor DPI 跨屏自适应 · 休眠/锁屏唤醒自动防误触发 · 播完 3 秒丝滑淡出不留浮层。</div>
   </div>
 
   <div class="section">
@@ -138,22 +142,45 @@
   </div>
 
   <div class="section">
-    <div class="section-head">
-      <div class="section-title">03 // 播放与视觉参数</div>
-    </div>
+    <div class="section-head"><div class="section-title">03 // 播放策略与视觉参数</div></div>
     <div class="checks">
       <label class="check"><input type="checkbox" id="enabledToggle" checked /> 启用启动动画</label>
-      <label class="check"><input type="checkbox" id="playIntroToggle" checked /> 打开 Antigravity 时自动播放</label>
-      <label class="check"><input type="checkbox" id="keepAmbientToggle" /> 播完后保留半透明循环浮层（默认关闭）</label>
+      <label class="check"><input type="checkbox" id="playIntroToggle" checked /> 冷启动自动播放</label>
+      <label class="check"><input type="checkbox" id="randomToggle" /> 🎲 每次冷启动随机轮播动画</label>
+      <label class="check"><input type="checkbox" id="lowMemToggle" /> 💤 空闲释放 WebView2 省内存</label>
+      <label class="check"><input type="checkbox" id="keepAmbientToggle" /> 播完后保留循环浮层</label>
     </div>
     <div class="row">
+      <div class="field">
+        <label>导入视频 / 图片画面适配</label>
+        <select id="mediaFit">
+          <option value="cover">铺满裁切 (cover · 沉浸全屏)</option>
+          <option value="contain">完整居中 (contain · 竖屏/带鱼屏不裁边)</option>
+        </select>
+      </div>
       <div class="field">
         <label><span>最短展示时长（有语音/视频时自动等播完）</span><span id="introDurationVal">3600 ms</span></label>
         <input type="range" id="introDuration" min="1600" max="8000" step="200" value="3600" />
       </div>
-      <div class="field ambient-extra" id="ambientOpacityWrap">
+    </div>
+    <div class="row extra-block" id="ambientOpacityWrap">
+      <div class="field">
         <label><span>循环浮层不透明度</span><span id="ambientOpacityVal">22%</span></label>
         <input type="range" id="ambientOpacity" min="5" max="60" step="1" value="22" />
+      </div>
+      <div></div>
+    </div>
+    <div class="checks" style="margin-top:4px;">
+      <label class="check"><input type="checkbox" id="quietToggle" /> 🌙 开启深夜 / 勿扰静音时段（只播画面不出声）</label>
+    </div>
+    <div class="row extra-block" id="quietRangeWrap">
+      <div class="field">
+        <label>勿扰开始时间</label>
+        <input type="time" id="quietStart" value="23:00" />
+      </div>
+      <div class="field">
+        <label>勿扰结束时间</label>
+        <input type="time" id="quietEnd" value="08:00" />
       </div>
     </div>
     <div class="row">
@@ -179,24 +206,54 @@
   </div>
 
   <div class="section">
-    <div class="section-head">
-      <div class="section-title">04 // 机械音效与开机语音</div>
-    </div>
+    <div class="section-head"><div class="section-title">04 // 机械音效、AI 神经语音生成与语音来源</div></div>
     <div class="checks">
       <label class="check"><input type="checkbox" id="sfxToggle" checked /> 机械伺服/液压音效</label>
-      <label class="check"><input type="checkbox" id="voiceToggle" checked /> 开机语音播报（自动完整播完）</label>
+      <label class="check"><input type="checkbox" id="voiceToggle" checked /> 开机语音播报</label>
       <label class="check"><input type="checkbox" id="mechaFilterToggle" checked /> 机甲无线电声效滤波</label>
     </div>
     <div class="field" style="margin-bottom:10px;">
       <label>导入视频动画时的语音来源</label>
       <select id="voiceSource">
-        <option value="voice">使用原版内置开机语音（默认，视频静音改播机甲语音）</option>
+        <option value="voice">使用原版内置 / AI 生成开机语音（默认，视频静音）</option>
         <option value="video">使用导入动画原声（视频自带语音/音效）</option>
       </select>
     </div>
+
+    <!-- Edge Neural TTS Generator -->
+    <div class="sub-box">
+      <div class="sub-box-title">✨ 输入台词一键生成 AI 神经开机语音（Edge Neural TTS，离线自动回退系统语音）</div>
+      <div class="row-3">
+        <div class="field" style="margin-bottom:0;">
+          <label>AI 声线</label>
+          <select id="neuralVoiceSelect">
+            <option value="zh-CN-YunxiNeural">中文 · 云希（沉稳机甲男声 · 推荐）</option>
+            <option value="zh-CN-XiaoxiaoNeural">中文 · 晓晓（清晰赛博副官女声）</option>
+            <option value="zh-CN-YunjianNeural">中文 · 云健（硬朗战术播报男声）</option>
+            <option value="en-US-GuyNeural">English · Guy（科幻战术男声）</option>
+            <option value="en-US-AriaNeural">English · Aria（赛博 AI 女声）</option>
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>语速</label>
+          <select id="neuralRateSelect">
+            <option value="+0%">标准 (0%)</option>
+            <option value="+12%">干练 (+12%)</option>
+            <option value="-8%">低沉 (-8%)</option>
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:0;justify-content:flex-end;">
+          <button class="btn amber" id="genNeuralBtn">✨ 一键生成并应用</button>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:0;margin-top:8px;">
+        <input type="text" id="neuralTextInput" placeholder="输入你想听到的开机台词，例如：指挥官，反重力核心已上线，欢迎回来。" />
+      </div>
+    </div>
+
     <div class="row">
       <div class="field">
-        <label>内置开机语音</label>
+        <label>内置开机语音预设</label>
         <select id="voicePreset"></select>
       </div>
       <div class="field">
@@ -205,11 +262,11 @@
       </div>
     </div>
     <div class="field">
-      <label>自定义本地语音（留空则使用上方内置语音）</label>
+      <label>当前自定义 / AI 生成语音路径（留空则使用上方内置预设）</label>
       <div class="inline-input">
-        <input type="text" id="customVoicePath" placeholder="点击右侧按钮选择 .wav / .mp3 / .ogg 语音文件" />
-        <button class="btn accent" id="importVoiceBtn">🎙 选择语音</button>
-        <button class="btn" id="clearVoiceBtn">清除</button>
+        <input type="text" id="customVoicePath" placeholder="点击右侧按钮选择本地音频，或使用上方 AI 一键生成" />
+        <button class="btn accent" id="importVoiceBtn">🎙 选择本地语音</button>
+        <button class="btn" id="clearVoiceBtn">恢复内置</button>
       </div>
     </div>
     <div class="actions" style="margin-top:8px;">

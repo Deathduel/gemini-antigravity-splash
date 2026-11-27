@@ -1,8 +1,8 @@
 {
   "name": "antigravity-splash",
   "displayName": "Antigravity Cyber Splash",
-  "version": "1.0.0",
-  "description": "Zero-intrusion cyberpunk mecha startup animation, boot voice & custom animation importer for Antigravity.",
+  "version": "1.1.0",
+  "description": "Zero-intrusion cyberpunk mecha startup animation, Edge Neural AI boot voice generator & custom animation importer for Antigravity.",
   "author": {
     "name": "Deathduel",
     "url": "https://github.com/Deathduel"
@@ -15,7 +15,7 @@
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Preview the cyberpunk mecha startup animation",
-    "Import a custom startup video or GIF animation",
-    "Customize the startup voice, subtitle, and colors"
+    "Generate a custom AI neural boot voice with Edge TTS",
+    "Import a custom startup video or enable random rotation"
   ]
 }

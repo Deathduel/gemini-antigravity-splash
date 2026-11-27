@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -42,6 +43,9 @@ const DEFAULT_CONFIG = {
   theme: "cyber-mecha-v1",
   playIntroOnLaunch: true,
   keepAmbientLoop: false,
+  randomOnLaunch: false,
+  lowMemoryIdle: false,
+  mediaFit: "cover",
   ambientOpacity: 0.22,
   introDurationMs: 3600,
   tagline: "ANTIGRAVITY // NEURAL CORE",
@@ -50,6 +54,11 @@ const DEFAULT_CONFIG = {
   secondaryColor: "#ff2a6d",
   customIntroVideo: "",
   customLoopVideo: "",
+  quietHours: {
+    enabled: false,
+    start: "23:00",
+    end: "08:00",
+  },
   audio: {
     sfxEnabled: true,
     voiceEnabled: true,
@@ -65,6 +74,7 @@ function mergeConfig(base, patch) {
   if (!patch || typeof patch !== "object") return base;
   const out = { ...base, ...patch };
   out.audio = { ...(base.audio || {}), ...(patch.audio || {}) };
+  out.quietHours = { ...(base.quietHours || {}), ...(patch.quietHours || {}) };
   return out;
 }
 
@@ -115,10 +125,10 @@ function listThemes() {
 
 function listVoices() {
   const labels = {
-    "cyber-zh": "中文 · 反重力核心上线（推荐）",
-    "tactical-zh": "中文 · 系统自检通过",
-    "cyber-en": "English · Neural Core Online",
-    "tactical-en": "English · Boot Sequence Complete",
+    "cyber-zh": "中文 · 反重力核心上线（内置）",
+    "tactical-zh": "中文 · 系统自检通过（内置）",
+    "cyber-en": "English · Neural Core Online（内置）",
+    "tactical-en": "English · Boot Sequence Complete（内置）",
   };
   if (!fs.existsSync(AUDIO_DIR)) return [];
   return fs
@@ -130,12 +140,12 @@ function listVoices() {
     });
 }
 
-function runPs(cmd) {
+function runPs(cmd, timeout = 12000) {
   return new Promise((resolve) => {
     execFile(
       "powershell.exe",
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
-      { windowsHide: true, timeout: 8000 },
+      { windowsHide: true, timeout },
       (err, stdout) => {
         if (err) resolve("");
         else resolve((stdout || "").trim());
@@ -176,6 +186,85 @@ function sanitizeId(name) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 32);
   return `custom-${slug || "anim"}-${Date.now().toString(36).slice(-4)}`;
+}
+
+async function synthesizeSapiFallback(text, voiceName, outWavPath) {
+  const isZh = /^zh-/i.test(voiceName) || /[\u4e00-\u9fa5]/.test(text);
+  const preferred = isZh ? "Huihui" : "Zira";
+  const textB64 = Buffer.from(text, "utf8").toString("base64");
+  const outB64 = Buffer.from(outWavPath, "utf8").toString("base64");
+  const ps = `
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName System.Speech
+    $txt = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${textB64}'))
+    $out = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${outB64}'))
+    $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+    try {
+      $match = $synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Name -like '*${preferred}*' } | Select-Object -First 1
+      if ($match) { $synth.SelectVoice($match.VoiceInfo.Name) }
+      $synth.Rate = 1
+      $synth.Volume = 100
+      $synth.SetOutputToWaveFile($out)
+      $synth.Speak($txt)
+      $synth.SetOutputToNull()
+      Write-Output 'SAPI_OK'
+    } finally { $synth.Dispose() }
+  `;
+  const res = await runPs(ps, 15000);
+  if (!res.includes("SAPI_OK") || !fs.existsSync(outWavPath)) {
+    throw new Error("Windows SAPI synthesis failed");
+  }
+  return outWavPath;
+}
+
+async function generateNeuralVoice(text, voice = "zh-CN-YunxiNeural", rate = "+0%") {
+  const cleanText = String(text || "").trim();
+  if (!cleanText) throw new Error("请输入要合成的开机台词文本");
+
+  const stamp = Date.now().toString(36);
+  const mp3Out = path.join(IMPORTED_VOICES_DIR, `neural-${stamp}.mp3`);
+  const wavFallback = path.join(IMPORTED_VOICES_DIR, `sapi-${stamp}.wav`);
+
+  try {
+    const tts = new MsEdgeTTS();
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(cleanText, { rate: rate || "+0%" });
+    await new Promise((resolve, reject) => {
+      const chunks = [];
+      const timer = setTimeout(() => reject(new Error("Edge Neural TTS timeout")), 15000);
+      audioStream.on("data", (c) => chunks.push(Buffer.from(c)));
+      audioStream.on("end", () => {
+        clearTimeout(timer);
+        const buf = Buffer.concat(chunks);
+        if (buf.length < 256) return reject(new Error("Empty audio stream"));
+        fs.writeFileSync(mp3Out, buf);
+        resolve();
+      });
+      audioStream.on("error", (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+    });
+
+    const cfg = mergeConfig(readConfig(), {
+      audio: { customVoicePath: mp3Out, voiceEnabled: true, voiceSource: "voice" },
+    });
+    writeConfig(cfg);
+    return { engine: "edge-neural", voice, savedPath: mp3Out };
+  } catch (edgeErr) {
+    // Graceful offline fallback to Windows local SAPI
+    await synthesizeSapiFallback(cleanText, voice, wavFallback);
+    const cfg = mergeConfig(readConfig(), {
+      audio: { customVoicePath: wavFallback, voiceEnabled: true, voiceSource: "voice" },
+    });
+    writeConfig(cfg);
+    return {
+      engine: "windows-sapi-fallback",
+      voice,
+      savedPath: wavFallback,
+      note: edgeErr?.message || "Edge TTS unreachable, used local SAPI fallback",
+    };
+  }
 }
 
 function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
@@ -280,6 +369,7 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
     const cfg = init.config || {};
     if (cfg.accentColor) document.documentElement.style.setProperty("--accent", cfg.accentColor);
     if (cfg.secondaryColor) document.documentElement.style.setProperty("--secondary", cfg.secondaryColor);
+    mediaEl.style.objectFit = (cfg.mediaFit === "contain") ? "contain" : "cover";
     const sub = (cfg.subtitle || "").trim();
     subBar.textContent = sub;
     subBar.classList.toggle("show", sub.length > 0);
@@ -349,8 +439,8 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
     applyCfg();
     if (curPhase === "idle") {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      stopVoice();
-      if (isVideo) { mediaEl.pause(); mediaEl.currentTime = 0; }
+      stopAllAudio();
+      if (isVideo) { mediaEl.currentTime = 0; }
       return;
     }
     if (curPhase === "intro") {
@@ -424,9 +514,8 @@ function importAnimationFile(sourcePath, customName = "") {
   } else if (ext === ".html" || ext === ".htm") {
     kind = "html";
     let html = fs.readFileSync(sourcePath, "utf8");
-    // Ensure standalone HTML pages work cleanly with __agySetPhase
     if (!html.includes("__agySetPhase")) {
-      const shim = `<script>window.__agySetPhase=window.__agySetPhase||function(){};window.__agyUpdateConfig=window.__agyUpdateConfig||function(){};</script>`;
+      const shim = `<script>window.__agySetPhase=window.__agySetPhase||function(){};window.__agyUpdateConfig=window.__agyUpdateConfig||function(){};window.__agyStopAudio=window.__agyStopAudio||function(){};</script>`;
       html = html.includes("</body>") ? html.replace("</body>", () => shim + "</body>") : html + shim;
     }
     fs.writeFileSync(path.join(destDir, "index.html"), html, "utf8");
@@ -440,14 +529,13 @@ function importAnimationFile(sourcePath, customName = "") {
     id,
     name: baseName,
     description: `${kindLabel}（${path.basename(sourcePath)}）`,
-    version: "1.0.0",
+    version: "1.1.0",
     entry: "index.html",
     mediaKind: kind,
     imported: true,
   };
   fs.writeFileSync(path.join(destDir, "theme.json"), JSON.stringify(manifest, null, 2), "utf8");
 
-  // Auto-select the newly imported animation
   const cfg = mergeConfig(readConfig(), { theme: id });
   writeConfig(cfg);
   return manifest;
@@ -461,7 +549,7 @@ function importVoiceFile(sourcePath) {
   const safeName = `${sanitizeId(path.basename(sourcePath, ext))}${ext}`;
   const destPath = path.join(IMPORTED_VOICES_DIR, safeName);
   fs.copyFileSync(sourcePath, destPath);
-  const cfg = mergeConfig(readConfig(), { audio: { customVoicePath: destPath, voiceEnabled: true } });
+  const cfg = mergeConfig(readConfig(), { audio: { customVoicePath: destPath, voiceEnabled: true, voiceSource: "voice" } });
   writeConfig(cfg);
   return destPath;
 }
@@ -520,8 +608,6 @@ function launchDaemonDetachedViaScheduler(args) {
       .join(" ")
       .replace(/'/g, "''");
 
-    // Register & run a one-shot interactive scheduled task so Windows Task Scheduler (svchost)
-    // owns the daemon process — completely OUTSIDE Antigravity's Job Object!
     const ps = `
       $ErrorActionPreference = 'Stop'
       $svc = New-Object -ComObject Schedule.Service
@@ -550,7 +636,6 @@ function launchDaemonDetachedViaScheduler(args) {
         if (!err && (stdout || "").includes("SCHED_OK")) {
           resolve({ ok: true, mode: "started-independent-daemon" });
         } else {
-          // Fallback to standard detached spawn if Task Scheduler is unavailable
           try {
             const child = spawn(LAUNCHER_EXE, args, {
               cwd: path.dirname(LAUNCHER_EXE),
@@ -608,7 +693,7 @@ async function buildFullState() {
 }
 
 const server = new Server(
-  { name: "antigravity-splash", version: "2.1.0" },
+  { name: "antigravity-splash", version: "1.1.0" },
   { capabilities: { tools: {}, resources: {} } }
 );
 
@@ -617,7 +702,7 @@ server.setRequestHandler(ListResourcesRequestSchema, async () => ({
     {
       uri: APP_URI,
       name: "Cyber Splash Control Panel",
-      description: "Live cyberpunk boot animation, custom animation importer, and boot voice controller.",
+      description: "Live cyberpunk boot animation, Edge Neural TTS voice generator, and custom animation importer.",
       mimeType: "text/html;profile=mcp-app",
       _meta: { ui: { prefersBorder: false } },
     },
@@ -639,7 +724,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "open_splash_panel",
       title: "Cyber Splash Control",
-      description: "Open the Antigravity Cyber Splash animation & importer control panel.",
+      description: "Open the Antigravity Cyber Splash animation, Edge Neural TTS, and importer control panel.",
       inputSchema: { type: "object", properties: {} },
       _meta: {
         ui: { resourceUri: APP_URI },
@@ -661,7 +746,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "update_splash_config",
       title: "Update Splash Config",
-      description: "Update active animation theme, intro/overlay toggles, duration, subtitle, colors, and audio settings.",
+      description: "Update active theme, randomOnLaunch, lowMemoryIdle, mediaFit, quietHours, duration, subtitle, colors, and audio settings.",
       inputSchema: {
         type: "object",
         properties: {
@@ -669,18 +754,29 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           theme: { type: "string" },
           playIntroOnLaunch: { type: "boolean" },
           keepAmbientLoop: { type: "boolean" },
+          randomOnLaunch: { type: "boolean" },
+          lowMemoryIdle: { type: "boolean" },
+          mediaFit: { type: "string", enum: ["cover", "contain"] },
           ambientOpacity: { type: "number" },
           introDurationMs: { type: "number" },
           tagline: { type: "string" },
           subtitle: { type: "string" },
           accentColor: { type: "string" },
           secondaryColor: { type: "string" },
+          quietHours: {
+            type: "object",
+            properties: {
+              enabled: { type: "boolean" },
+              start: { type: "string" },
+              end: { type: "string" },
+            },
+          },
           audio: {
             type: "object",
             properties: {
               sfxEnabled: { type: "boolean" },
               voiceEnabled: { type: "boolean" },
-              voiceSource: { type: "string", enum: ["video", "voice"] },
+              voiceSource: { type: "string", enum: ["voice", "video"] },
               voicePreset: { type: "string" },
               customVoicePath: { type: "string" },
               mechaFilter: { type: "boolean" },
@@ -692,13 +788,31 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       _meta: { ui: { visibility: ["model", "app"] } },
     },
     {
+      name: "generate_neural_voice",
+      title: "Generate AI Boot Voice (Edge Neural TTS)",
+      description: "Synthesize custom boot voice text using Microsoft Edge Neural TTS (with automatic Windows SAPI fallback) and set it active.",
+      inputSchema: {
+        type: "object",
+        required: ["text"],
+        properties: {
+          text: { type: "string", description: "Custom Chinese or English boot voice line." },
+          voice: {
+            type: "string",
+            description: "Neural voice ID, e.g. zh-CN-YunxiNeural, zh-CN-XiaoxiaoNeural, zh-CN-YunjianNeural, en-US-GuyNeural, en-US-AriaNeural.",
+          },
+          rate: { type: "string", description: "Speech rate offset, e.g. '+0%', '+12%', '-10%'." },
+        },
+      },
+      _meta: { ui: { visibility: ["model", "app"] } },
+    },
+    {
       name: "import_animation",
       title: "Import Custom Boot Animation",
       description: "Open a native Windows file picker (or use filePath) to import any .mp4/.webm/.mov/.gif/.webp/.png/.jpg/.svg/.html as a switchable boot animation.",
       inputSchema: {
         type: "object",
         properties: {
-          filePath: { type: "string", description: "Optional local file path. If omitted, opens Windows file picker dialog." },
+          filePath: { type: "string", description: "Optional local file path." },
           name: { type: "string", description: "Optional display name for the imported animation." },
         },
       },
@@ -772,8 +886,17 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const updated = writeConfig(mergeConfig(readConfig(), args));
     const state = await buildFullState();
     return {
-      content: [{ type: "text", text: `Updated splash config: theme=${updated.theme}, keepAmbientLoop=${updated.keepAmbientLoop}` }],
+      content: [{ type: "text", text: `Updated splash config: theme=${updated.theme}, random=${updated.randomOnLaunch}, mediaFit=${updated.mediaFit}` }],
       structuredContent: state,
+    };
+  }
+
+  if (name === "generate_neural_voice") {
+    const res = await generateNeuralVoice(args.text, args.voice || "zh-CN-YunxiNeural", args.rate || "+0%");
+    const state = await buildFullState();
+    return {
+      content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+      structuredContent: { generated: res, state },
     };
   }
 
@@ -783,19 +906,13 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const picked = await runNativeFilePicker("animation");
       if (picked.cancelled || !picked.path) {
         const state = await buildFullState();
-        return {
-          content: [{ type: "text", text: "Import cancelled." }],
-          structuredContent: { cancelled: true, state },
-        };
+        return { content: [{ type: "text", text: "Import cancelled." }], structuredContent: { cancelled: true, state } };
       }
       targetPath = picked.path;
     }
     const imported = importAnimationFile(targetPath, args.name || "");
     const state = await buildFullState();
-    return {
-      content: [{ type: "text", text: `Imported animation: ${imported.name} (${imported.id})` }],
-      structuredContent: { imported, state },
-    };
+    return { content: [{ type: "text", text: `Imported animation: ${imported.name} (${imported.id})` }], structuredContent: { imported, state } };
   }
 
   if (name === "import_voice") {
@@ -804,19 +921,13 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const picked = await runNativeFilePicker("voice");
       if (picked.cancelled || !picked.path) {
         const state = await buildFullState();
-        return {
-          content: [{ type: "text", text: "Voice import cancelled." }],
-          structuredContent: { cancelled: true, state },
-        };
+        return { content: [{ type: "text", text: "Voice import cancelled." }], structuredContent: { cancelled: true, state } };
       }
       targetPath = picked.path;
     }
     const savedPath = importVoiceFile(targetPath);
     const state = await buildFullState();
-    return {
-      content: [{ type: "text", text: `Imported custom voice: ${savedPath}` }],
-      structuredContent: { savedPath, state },
-    };
+    return { content: [{ type: "text", text: `Imported custom voice: ${savedPath}` }], structuredContent: { savedPath, state } };
   }
 
   if (name === "delete_imported_theme") {
@@ -832,10 +943,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const action = args.action || "play-intro";
     const res = await ensureDaemonAndCommand(action, args.theme || "");
     const state = await buildFullState();
-    return {
-      content: [{ type: "text", text: JSON.stringify(res) }],
-      structuredContent: { actionResult: res, state },
-    };
+    return { content: [{ type: "text", text: JSON.stringify(res) }], structuredContent: { actionResult: res, state } };
   }
 
   if (name === "manage_shortcut") {
@@ -848,21 +956,14 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         fs.copyFileSync(uninstallSrc, tempCopy);
         const psArgs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tempCopy, "-Force"];
         if (args.keepUserData) psArgs.push("-KeepUserData");
-        const child = spawn("powershell.exe", psArgs, {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-        });
+        const child = spawn("powershell.exe", psArgs, { detached: true, stdio: "ignore", windowsHide: true });
         child.unref();
         return {
-          content: [{ type: "text", text: "Uninstall script launched: daemon stopped, auto-start cleared, and plugin directory scheduled for clean removal." }],
+          content: [{ type: "text", text: "Uninstall script launched cleanly." }],
           structuredContent: { uninstalled: true },
         };
       }
-      return {
-        content: [{ type: "text", text: "uninstall.ps1 not found." }],
-        structuredContent: { uninstalled: false, error: "uninstall.ps1 not found" },
-      };
+      return { content: [{ type: "text", text: "uninstall.ps1 not found." }], structuredContent: { uninstalled: false } };
     }
     const state = await buildFullState();
     return { content: [{ type: "text", text: JSON.stringify(state.daemon) }], structuredContent: state };

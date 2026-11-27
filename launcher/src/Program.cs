@@ -31,8 +31,11 @@ namespace AgySplashLauncher
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
         [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLong")] static extern int GetWindowLong32(IntPtr h, int idx);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")] static extern IntPtr GetWindowLongPtr64(IntPtr h, int idx);
@@ -53,13 +56,17 @@ namespace AgySplashLauncher
         public const uint GW_HWNDPREV = 3;
         public const uint GW_OWNER = 4;
 
+        public const int WM_HOTKEY = 0x0312;
+        public const int HOTKEY_ESC_ID = 0x4147;
+        public const uint VK_ESCAPE = 0x1B;
+
         public static readonly IntPtr HWND_TOP = IntPtr.Zero;
+        public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
         public const uint SWP_NOACTIVATE = 0x0010;
         public const uint SWP_NOOWNERZORDER = 0x0200;
         public const uint SWP_SHOWWINDOW = 0x0040;
         public const uint SWP_HIDEWINDOW = 0x0080;
-        public const int SW_SHOWNOACTIVATE = 4;
-        public const int SW_HIDE = 0;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT
@@ -67,6 +74,21 @@ namespace AgySplashLauncher
             public int Left, Top, Right, Bottom;
             public int Width { get { return Right - Left; } }
             public int Height { get { return Bottom - Top; } }
+        }
+
+        public static void EnablePerMonitorDpiV2()
+        {
+            try
+            {
+                if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+                {
+                    SetProcessDPIAware();
+                }
+            }
+            catch
+            {
+                try { SetProcessDPIAware(); } catch { }
+            }
         }
 
         public static long GetExStyle(IntPtr h)
@@ -97,12 +119,22 @@ namespace AgySplashLauncher
         }
     }
 
+    public class QuietHoursConfig
+    {
+        public bool enabled = false;
+        public string start = "23:00";
+        public string end = "08:00";
+    }
+
     public class SplashConfig
     {
         public bool enabled = true;
         public string theme = "cyber-mecha-v1";
         public bool playIntroOnLaunch = true;
         public bool keepAmbientLoop = false;
+        public bool randomOnLaunch = false;
+        public bool lowMemoryIdle = false;
+        public string mediaFit = "cover"; // "cover" | "contain"
         public double ambientOpacity = 0.22;
         public int introDurationMs = 3600;
         public string tagline = "ANTIGRAVITY // NEURAL CORE";
@@ -111,6 +143,7 @@ namespace AgySplashLauncher
         public string secondaryColor = "#ff2a6d";
         public string customIntroVideo = "";
         public string customLoopVideo = "";
+        public QuietHoursConfig quietHours = new QuietHoursConfig();
         public AudioConfig audio = new AudioConfig();
     }
 
@@ -162,13 +195,13 @@ namespace AgySplashLauncher
             this.FormBorderStyle = FormBorderStyle.None;
             this.ShowInTaskbar = false;
             this.StartPosition = FormStartPosition.Manual;
-            this.Size = new Size(112, 32);
+            this.Size = new Size(134, 32);
             this.BackColor = Color.FromArgb(10, 16, 26);
             this.Cursor = Cursors.Hand;
 
             var lbl = new Label
             {
-                Text = "⏭ 跳过开屏",
+                Text = "⏭ 跳过 [ESC]",
                 Dock = DockStyle.Fill,
                 ForeColor = Color.FromArgb(0, 240, 255),
                 BackColor = Color.Transparent,
@@ -205,7 +238,8 @@ namespace AgySplashLauncher
 
     public class OverlayForm : Form
     {
-        public readonly WebView2 WebView;
+        public WebView2 WebView { get; private set; }
+        public event Action EscHotkeyPressed;
 
         public OverlayForm()
         {
@@ -213,14 +247,31 @@ namespace AgySplashLauncher
             this.ShowInTaskbar = false;
             this.StartPosition = FormStartPosition.Manual;
             this.BackColor = Color.FromArgb(6, 9, 15);
-            this.Bounds = new Rectangle(-32000, -32000, 100, 100);
+            this.Bounds = new Rectangle(-32000, -32000, 900, 560);
+            CreateWebViewControl();
+        }
 
+        public void CreateWebViewControl()
+        {
+            if (WebView != null && !WebView.IsDisposed) return;
             WebView = new WebView2
             {
                 Dock = DockStyle.Fill,
                 DefaultBackgroundColor = Color.FromArgb(6, 9, 15)
             };
             this.Controls.Add(WebView);
+        }
+
+        public void DisposeWebViewControl()
+        {
+            if (WebView == null) return;
+            try
+            {
+                this.Controls.Remove(WebView);
+                WebView.Dispose();
+            }
+            catch { }
+            WebView = null;
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -233,6 +284,16 @@ namespace AgySplashLauncher
                 cp.ExStyle |= (int)(Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT);
                 return cp;
             }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Native.WM_HOTKEY && m.WParam.ToInt32() == Native.HOTKEY_ESC_ID)
+            {
+                if (EscHotkeyPressed != null) EscHotkeyPressed();
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         public void EnsureOverlayStyles(byte alphaByte)
@@ -270,6 +331,7 @@ namespace AgySplashLauncher
         private readonly string _themesRoot;
         private readonly string _audioDir;
         private readonly string _userDataDir;
+        private readonly Random _rng = new Random();
 
         private SplashConfig _config;
         private OverlayForm _overlay;
@@ -281,7 +343,9 @@ namespace AgySplashLauncher
         private System.Windows.Forms.Timer _scanTimer;
 
         private bool _webReady = false;
+        private bool _webInitInProgress = false;
         private string _loadedTheme = "";
+        private string _lastRandomTheme = "";
         private OverlayPhase _phase = OverlayPhase.Idle;
         private IntPtr _targetHwnd = IntPtr.Zero;
         private IntPtr _sessionMainHwnd = IntPtr.Zero;
@@ -290,6 +354,9 @@ namespace AgySplashLauncher
         private bool _overlayVisible = false;
         private bool _mediaDoneSignal = false;
         private bool _waitingForMedia = false;
+        private bool _escHotkeyRegistered = false;
+        private DateTime _suppressLaunchUntil = DateTime.MinValue;
+        private DateTime _idleSince = DateTime.MinValue;
 
         private readonly Stopwatch _introClock = new Stopwatch();
         private double _currentAlpha = 0.0;
@@ -303,9 +370,10 @@ namespace AgySplashLauncher
 
         private long _lastControlTs = 0;
 
-        // Tray menu items for live checkmarks
+        // Tray menu items
         private ToolStripMenuItem _miPlayIntroOnLaunch;
         private ToolStripMenuItem _miKeepAmbient;
+        private ToolStripMenuItem _miRandomOnLaunch;
         private ToolStripMenuItem _miAutoStart;
 
         public SplashDaemonContext(string rootDir, string dataDir, bool playNow)
@@ -322,19 +390,46 @@ namespace AgySplashLauncher
                 @"AgySplashLauncher\WebView2Daemon");
 
             _config = LoadConfig();
-            Logger.Write("Daemon started. root=" + _rootDir + " data=" + _dataDir + " playNow=" + playNow);
+            Logger.Write("Daemon v1.1 started. root=" + _rootDir + " data=" + _dataDir + " playNow=" + playNow);
 
             SetupTray();
             SetupOverlayForms();
+            SetupSystemPowerHooks();
             SetupWatcher();
             SetupTimers();
 
-            // Record existing Antigravity window if already open when daemon starts
             _sessionMainHwnd = FindAntigravityMainWindow();
             _hasPlayedForCurrentSession = (_sessionMainHwnd != IntPtr.Zero) || IsAntigravityProcessRunning();
 
-            // Kick off WebView2 initialization immediately
-            InitializeWebViewAsync(playNow);
+            InitWebViewAndOptionallyPlay(playNow);
+        }
+
+        private void SetupSystemPowerHooks()
+        {
+            try
+            {
+                SystemEvents.PowerModeChanged += OnPowerModeChanged;
+                SystemEvents.SessionSwitch += OnSessionSwitch;
+            }
+            catch { }
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume)
+            {
+                _suppressLaunchUntil = DateTime.Now.AddSeconds(4);
+                Logger.Write("System resumed from sleep; suppressing auto-launch for 4s.");
+            }
+        }
+
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.ConsoleConnect)
+            {
+                _suppressLaunchUntil = DateTime.Now.AddSeconds(4);
+                Logger.Write("Session unlocked; suppressing auto-launch for 4s.");
+            }
         }
 
         private void SetupTray()
@@ -342,7 +437,7 @@ namespace AgySplashLauncher
             _tray = new NotifyIcon
             {
                 Icon = CreateCyberTrayIcon(),
-                Text = "Antigravity Cyber Splash (贴窗动效守护)",
+                Text = "Antigravity Cyber Splash v1.1 (贴窗动效守护)",
                 Visible = true
             };
 
@@ -365,6 +460,17 @@ namespace AgySplashLauncher
             _miPlayIntroOnLaunch.Click += (s, e) =>
             {
                 _config.playIntroOnLaunch = _miPlayIntroOnLaunch.Checked;
+                SaveConfig(_config);
+            };
+
+            _miRandomOnLaunch = new ToolStripMenuItem("🎲 每次冷启动随机轮播动画")
+            {
+                CheckOnClick = true,
+                Checked = _config.randomOnLaunch
+            };
+            _miRandomOnLaunch.Click += (s, e) =>
+            {
+                _config.randomOnLaunch = _miRandomOnLaunch.Checked;
                 SaveConfig(_config);
             };
 
@@ -418,6 +524,7 @@ namespace AgySplashLauncher
             menu.Items.Add(miHide);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_miPlayIntroOnLaunch);
+            menu.Items.Add(_miRandomOnLaunch);
             menu.Items.Add(_miKeepAmbient);
             menu.Items.Add(miOpacity);
             menu.Items.Add(_miAutoStart);
@@ -459,8 +566,14 @@ namespace AgySplashLauncher
         private void SetupOverlayForms()
         {
             _overlay = new OverlayForm();
-            // Show offscreen at alpha=255 so WinForms marks Form & WebView2 Visible=true
-            // and Chromium initializes its compositor without occlusion throttling
+            _overlay.EscHotkeyPressed += () =>
+            {
+                if (_phase == OverlayPhase.Intro)
+                {
+                    Logger.Write("Global ESC hotkey pressed -> skipping intro.");
+                    FinishIntroAndTransition(true);
+                }
+            };
             _overlay.Bounds = new Rectangle(-32000, -32000, 900, 560);
             _overlay.Show();
             _overlay.SetLayerAlpha(255);
@@ -470,12 +583,63 @@ namespace AgySplashLauncher
             _skipPill.SkipClicked += () => FinishIntroAndTransition(true);
         }
 
-        private async void InitializeWebViewAsync(bool playNowOnReady)
+        private void RegisterEscHotkey()
         {
+            if (_escHotkeyRegistered || _overlay == null || !_overlay.IsHandleCreated) return;
             try
             {
+                _escHotkeyRegistered = Native.RegisterHotKey(_overlay.Handle, Native.HOTKEY_ESC_ID, 0, Native.VK_ESCAPE);
+            }
+            catch { _escHotkeyRegistered = false; }
+        }
+
+        private void UnregisterEscHotkey()
+        {
+            if (!_escHotkeyRegistered || _overlay == null || !_overlay.IsHandleCreated) return;
+            try
+            {
+                Native.UnregisterHotKey(_overlay.Handle, Native.HOTKEY_ESC_ID);
+            }
+            catch { }
+            _escHotkeyRegistered = false;
+        }
+
+        private async void InitWebViewAndOptionallyPlay(bool playNowOnReady)
+        {
+            await EnsureWebViewReadyAsync();
+            if (!_webReady) return;
+            if (playNowOnReady)
+            {
+                TriggerPlayNow(null);
+            }
+            else
+            {
+                await LoadThemeIntoWebViewAsync(_config.theme, false);
+                _overlay.Hide();
+                _idleSince = DateTime.Now;
+            }
+        }
+
+        private async Task EnsureWebViewReadyAsync()
+        {
+            if (_webReady && _overlay.WebView != null && !_overlay.WebView.IsDisposed) return;
+            if (_webInitInProgress)
+            {
+                for (int i = 0; i < 60 && _webInitInProgress; i++) await Task.Delay(50);
+                return;
+            }
+            _webInitInProgress = true;
+            try
+            {
+                _overlay.CreateWebViewControl();
+                if (!_overlay.Visible)
+                {
+                    _overlay.Bounds = new Rectangle(-32000, -32000, 900, 560);
+                    _overlay.Show();
+                    _overlay.SetLayerAlpha(255);
+                }
+
                 Directory.CreateDirectory(_userDataDir);
-                // --disable-direct-composition prevents black WebView2 surface under WS_EX_LAYERED on Windows
                 var opts = new CoreWebView2EnvironmentOptions(
                     "--autoplay-policy=no-user-gesture-required --disable-direct-composition");
                 var env = await CoreWebView2Environment.CreateAsync(null, _userDataDir, opts);
@@ -514,7 +678,7 @@ namespace AgySplashLauncher
                         _mediaDoneSignal = true;
                         if (_introClock.ElapsedMilliseconds >= Math.Max(1200, _config.introDurationMs))
                         {
-                            FinishIntroAndTransition();
+                            FinishIntroAndTransition(false);
                         }
                     }
                     else if (msg == "skip" && _phase == OverlayPhase.Intro)
@@ -524,22 +688,89 @@ namespace AgySplashLauncher
                 };
 
                 _webReady = true;
+                _loadedTheme = "";
                 Logger.Write("WebView2 initialized and warm.");
-
-                if (playNowOnReady)
-                {
-                    TriggerPlayNow(null);
-                }
-                else
-                {
-                    await LoadThemeIntoWebViewAsync(_config.theme, false);
-                    _overlay.Hide();
-                }
             }
             catch (Exception ex)
             {
                 Logger.Write("WebView2 init error: " + ex.ToString());
+                _webReady = false;
             }
+            finally
+            {
+                _webInitInProgress = false;
+            }
+        }
+
+        private void ReleaseWebViewForLowMemory()
+        {
+            if (!_webReady || _phase != OverlayPhase.Idle) return;
+            _webReady = false;
+            _loadedTheme = "";
+            _overlay.Hide();
+            _overlay.DisposeWebViewControl();
+            Logger.Write("Low-memory idle: released WebView2 runtime until next cold start.");
+        }
+
+        private List<string> ListAllAvailableThemeIds()
+        {
+            var ids = new List<string>();
+            Action<string> scan = (dir) =>
+            {
+                if (!Directory.Exists(dir)) return;
+                foreach (var sub in Directory.GetDirectories(dir))
+                {
+                    if (File.Exists(Path.Combine(sub, "index.html")))
+                    {
+                        ids.Add(Path.GetFileName(sub));
+                    }
+                }
+            };
+            scan(_themesRoot);
+            scan(Path.Combine(_dataDir, "imported_themes"));
+            return ids.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private string PickLaunchTheme()
+        {
+            if (!_config.randomOnLaunch) return _config.theme;
+            var all = ListAllAvailableThemeIds();
+            if (all.Count == 0) return _config.theme;
+            if (all.Count == 1) return all[0];
+            var pool = all.Where(id => !string.Equals(id, _lastRandomTheme, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (pool.Count == 0) pool = all;
+            string chosen = pool[_rng.Next(pool.Count)];
+            _lastRandomTheme = chosen;
+            Logger.Write("Random launch theme selected: " + chosen);
+            return chosen;
+        }
+
+        private bool IsWithinQuietHours()
+        {
+            if (_config.quietHours == null || !_config.quietHours.enabled) return false;
+            TimeSpan start, end;
+            if (!TimeSpan.TryParse(_config.quietHours.start, out start)) return false;
+            if (!TimeSpan.TryParse(_config.quietHours.end, out end)) return false;
+            TimeSpan now = DateTime.Now.TimeOfDay;
+            if (start == end) return false;
+            if (start < end) return now >= start && now < end;
+            // Cross-midnight (e.g. 23:00 -> 08:00)
+            return now >= start || now < end;
+        }
+
+        private SplashConfig BuildEffectiveConfigForPlay()
+        {
+            var ser = new JavaScriptSerializer();
+            var clone = ser.Deserialize<SplashConfig>(ser.Serialize(_config));
+            if (clone.audio == null) clone.audio = new AudioConfig();
+            if (IsWithinQuietHours())
+            {
+                clone.audio.sfxEnabled = false;
+                clone.audio.voiceEnabled = false;
+                clone.audio.volume = 0.0;
+                Logger.Write("Quiet hours active (" + _config.quietHours.start + "-" + _config.quietHours.end + "): muted playback.");
+            }
+            return clone;
         }
 
         private string ResolveThemeDir(string themeId)
@@ -554,20 +785,21 @@ namespace AgySplashLauncher
 
         private async Task LoadThemeIntoWebViewAsync(string themeId, bool forceReload)
         {
-            if (!_webReady) return;
+            if (!_webReady || _overlay.WebView == null || _overlay.WebView.CoreWebView2 == null) return;
             if (string.IsNullOrEmpty(themeId)) themeId = "cyber-mecha-v1";
             string themeDir = ResolveThemeDir(themeId);
 
             var core = _overlay.WebView.CoreWebView2;
             core.SetVirtualHostNameToFolderMapping("splash.local", themeDir, CoreWebView2HostResourceAccessKind.Allow);
 
-            string customVoiceUrl = MapSingleFile(core, "customvoice.local", _config.audio != null ? _config.audio.customVoicePath : "");
-            string customIntroVideoUrl = MapSingleFile(core, "customintro.local", _config.customIntroVideo);
-            string customLoopVideoUrl = MapSingleFile(core, "customloop.local", _config.customLoopVideo);
+            SplashConfig effective = BuildEffectiveConfigForPlay();
+            string customVoiceUrl = MapSingleFile(core, "customvoice.local", effective.audio != null ? effective.audio.customVoicePath : "");
+            string customIntroVideoUrl = MapSingleFile(core, "customintro.local", effective.customIntroVideo);
+            string customLoopVideoUrl = MapSingleFile(core, "customloop.local", effective.customLoopVideo);
 
             var initPayload = new Dictionary<string, object>
             {
-                { "config", _config },
+                { "config", effective },
                 { "audioBaseUrl", "https://audio.local/" },
                 { "customVoiceUrl", customVoiceUrl },
                 { "customIntroVideoUrl", customIntroVideoUrl },
@@ -646,7 +878,7 @@ namespace AgySplashLauncher
 
         private async void HandleDataDirChange(string fileName)
         {
-            await Task.Delay(60); // debounce atomic writes
+            await Task.Delay(60);
             if (string.Equals(fileName, "config.json", StringComparison.OrdinalIgnoreCase))
             {
                 var next = LoadConfig();
@@ -654,6 +886,7 @@ namespace AgySplashLauncher
                 _config = next;
                 _miPlayIntroOnLaunch.Checked = _config.playIntroOnLaunch;
                 _miKeepAmbient.Checked = _config.keepAmbientLoop;
+                _miRandomOnLaunch.Checked = _config.randomOnLaunch;
 
                 if (_webReady)
                 {
@@ -669,7 +902,7 @@ namespace AgySplashLauncher
                     if (!_config.keepAmbientLoop) StopOverlay(true);
                     else RampAlpha(ClampOpacity(_config.ambientOpacity), 160, null);
                 }
-                Logger.Write("Config reloaded live. theme=" + _config.theme + " ambientOpacity=" + _config.ambientOpacity);
+                Logger.Write("Config reloaded live. theme=" + _config.theme + " random=" + _config.randomOnLaunch + " lowMem=" + _config.lowMemoryIdle);
             }
             else if (string.Equals(fileName, "control.json", StringComparison.OrdinalIgnoreCase))
             {
@@ -710,12 +943,10 @@ namespace AgySplashLauncher
 
         private void SetupTimers()
         {
-            // Fast 20ms tracking + alpha animation loop (only does work when overlay is active)
             _tickTimer = new System.Windows.Forms.Timer { Interval = 20 };
             _tickTimer.Tick += (s, e) => OnTick();
             _tickTimer.Start();
 
-            // 450ms Antigravity window presence detector
             _scanTimer = new System.Windows.Forms.Timer { Interval = 450 };
             _scanTimer.Tick += (s, e) => ScanAntigravityLaunch();
             _scanTimer.Start();
@@ -729,18 +960,24 @@ namespace AgySplashLauncher
             return any;
         }
 
-        private void ScanAntigravityLaunch()
+        private async void ScanAntigravityLaunch()
         {
-            if (!_webReady || !_config.enabled) return;
+            if (!_config.enabled) return;
+
+            // Optional low-memory idle cleanup (45s after becoming idle while Antigravity stays open)
+            if (_config.lowMemoryIdle && _webReady && _phase == OverlayPhase.Idle && _hasPlayedForCurrentSession
+                && _idleSince != DateTime.MinValue && (DateTime.Now - _idleSince).TotalSeconds >= 45)
+            {
+                ReleaseWebViewForLowMemory();
+            }
+
+            if (DateTime.Now < _suppressLaunchUntil) return;
 
             bool procRunning = IsAntigravityProcessRunning();
-            // Even when minimized / hidden on another virtual desktop, Native.IsWindow(_sessionMainHwnd) stays TRUE.
-            // It only becomes FALSE when the user actually closes/exits the Antigravity window!
             bool sessionWindowStillAlive = (_sessionMainHwnd != IntPtr.Zero) && Native.IsWindow(_sessionMainHwnd);
 
             if (!procRunning || (_hasPlayedForCurrentSession && _sessionMainHwnd != IntPtr.Zero && !sessionWindowStillAlive))
             {
-                // Double-check no other Antigravity top-level window replaced it immediately
                 IntPtr otherWin = procRunning ? FindAntigravityMainWindow() : IntPtr.Zero;
                 if (otherWin != IntPtr.Zero)
                 {
@@ -750,7 +987,6 @@ namespace AgySplashLauncher
                 }
 
                 _closedTicks++;
-                // Require ~1.4s with Antigravity closed before re-arming for the next launch
                 if (_closedTicks >= 3)
                 {
                     if (_hasPlayedForCurrentSession)
@@ -758,6 +994,12 @@ namespace AgySplashLauncher
                         _hasPlayedForCurrentSession = false;
                         _sessionMainHwnd = IntPtr.Zero;
                         Logger.Write("Antigravity window/process closed; armed for next cold launch.");
+                        // Pre-warm WebView2 if it was released in lowMemoryIdle mode
+                        if (!_webReady && !_webInitInProgress)
+                        {
+                            await EnsureWebViewReadyAsync();
+                            if (_webReady && _phase == OverlayPhase.Idle) _overlay.Hide();
+                        }
                     }
                     if (_phase != OverlayPhase.Idle)
                     {
@@ -768,8 +1010,6 @@ namespace AgySplashLauncher
             }
 
             _closedTicks = 0;
-
-            // Already played for this running Antigravity window: never replay on minimize/restore/alt-tab
             if (_hasPlayedForCurrentSession) return;
 
             IntPtr found = FindAntigravityMainWindow();
@@ -779,19 +1019,23 @@ namespace AgySplashLauncher
                 _sessionMainHwnd = found;
                 _targetHwnd = found;
                 Logger.Write("Detected cold Antigravity launch! hwnd=" + found);
+                await EnsureWebViewReadyAsync();
+                if (!_webReady) return;
                 if (_config.playIntroOnLaunch)
                 {
-                    StartIntroOnTarget(found, _config.theme);
+                    string chosen = PickLaunchTheme();
+                    await StartIntroOnTarget(found, chosen);
                 }
                 else if (_config.keepAmbientLoop)
                 {
-                    StartAmbientOnTarget(found);
+                    await StartAmbientOnTarget(found);
                 }
             }
         }
 
         public async void TriggerPlayNow(string themeOverride)
         {
+            await EnsureWebViewReadyAsync();
             if (!_webReady) return;
             IntPtr hwnd = FindAntigravityMainWindow();
             if (hwnd == IntPtr.Zero)
@@ -808,6 +1052,7 @@ namespace AgySplashLauncher
 
         public async void TriggerAmbientOnly()
         {
+            await EnsureWebViewReadyAsync();
             if (!_webReady) return;
             IntPtr hwnd = FindAntigravityMainWindow();
             if (hwnd == IntPtr.Zero) return;
@@ -824,16 +1069,16 @@ namespace AgySplashLauncher
             _ramping = false;
             _waitingForMedia = false;
             _mediaDoneSignal = false;
+            _idleSince = DateTime.MinValue;
             _introClock.Restart();
 
-            // Position & show overlay first so WebView2 renders and completes navigation at full speed
             PositionAndShowOverlay(hwnd, true, 255);
             _currentAlpha = 1.0;
+            RegisterEscHotkey();
 
             bool needReload = !string.Equals(_loadedTheme, themeId, StringComparison.OrdinalIgnoreCase);
             await LoadThemeIntoWebViewAsync(themeId, needReload);
 
-            // Restart intro clock right as the visual animation begins
             _introClock.Restart();
 
             try
@@ -847,6 +1092,7 @@ namespace AgySplashLauncher
         private async Task StartAmbientOnTarget(IntPtr hwnd)
         {
             _targetHwnd = hwnd;
+            _idleSince = DateTime.MinValue;
             await LoadThemeIntoWebViewAsync(_config.theme, false);
 
             _phase = OverlayPhase.Ambient;
@@ -867,11 +1113,11 @@ namespace AgySplashLauncher
         private void FinishIntroAndTransition(bool skipped = false)
         {
             if (_phase != OverlayPhase.Intro) return;
+            UnregisterEscHotkey();
             _skipPill.Hide();
 
-            if (skipped && _webReady)
+            if (skipped && _webReady && _overlay.WebView != null && _overlay.WebView.CoreWebView2 != null)
             {
-                // Immediately silence boot voice, SFX, and video on user skip
                 try
                 {
                     _overlay.WebView.CoreWebView2.ExecuteScriptAsync(
@@ -894,7 +1140,6 @@ namespace AgySplashLauncher
             }
             else if (skipped)
             {
-                // User clicked Skip: stop audio immediately and dismiss overlay right away
                 _phase = OverlayPhase.FadingOut;
                 RampAlpha(0.0, 150, () => StopOverlay(false));
                 Logger.Write("Intro skipped -> audio stopped & immediate close.");
@@ -914,6 +1159,7 @@ namespace AgySplashLauncher
 
         private void StopOverlay(bool fadeOut)
         {
+            UnregisterEscHotkey();
             if (fadeOut && _overlayVisible && _currentAlpha > 0.02)
             {
                 _skipPill.Hide();
@@ -925,9 +1171,10 @@ namespace AgySplashLauncher
             _ramping = false;
             _overlayVisible = false;
             _currentAlpha = 0.0;
+            _idleSince = DateTime.Now;
             _skipPill.Hide();
             _overlay.Hide();
-            if (_webReady)
+            if (_webReady && _overlay.WebView != null && _overlay.WebView.CoreWebView2 != null)
             {
                 try
                 {
@@ -944,8 +1191,11 @@ namespace AgySplashLauncher
 
             if (!_overlay.Visible) _overlay.Show();
             _overlay.Bounds = new Rectangle(r.Left, r.Top, r.Width, r.Height);
-            _overlay.WebView.Bounds = new Rectangle(0, 0, r.Width, r.Height);
-            _overlay.WebView.Visible = true;
+            if (_overlay.WebView != null)
+            {
+                _overlay.WebView.Bounds = new Rectangle(0, 0, r.Width, r.Height);
+                _overlay.WebView.Visible = true;
+            }
             _overlay.PerformLayout();
 
             IntPtr anchor = FindZOrderAnchor(targetHwnd);
@@ -1016,7 +1266,6 @@ namespace AgySplashLauncher
                 return;
             }
 
-            // Follow window bounds & exact Z-order
             Native.RECT r;
             if (Native.GetExtendedBounds(_targetHwnd, out r) && r.Width >= 200 && r.Height >= 150)
             {
@@ -1024,7 +1273,7 @@ namespace AgySplashLauncher
                 if (_overlay.Width != r.Width || _overlay.Height != r.Height)
                 {
                     _overlay.Bounds = new Rectangle(r.Left, r.Top, r.Width, r.Height);
-                    _overlay.WebView.Bounds = new Rectangle(0, 0, r.Width, r.Height);
+                    if (_overlay.WebView != null) _overlay.WebView.Bounds = new Rectangle(0, 0, r.Width, r.Height);
                     _overlay.PerformLayout();
                 }
                 IntPtr anchor = FindZOrderAnchor(_targetHwnd);
@@ -1044,7 +1293,6 @@ namespace AgySplashLauncher
                 }
             }
 
-            // Intro timer check: never cut off active voice/video mid-playback!
             if (_phase == OverlayPhase.Intro)
             {
                 int minDur = Math.Max(1400, _config.introDurationMs);
@@ -1053,11 +1301,10 @@ namespace AgySplashLauncher
                 bool mediaFinished = !_waitingForMedia || _mediaDoneSignal;
                 if ((elapsed >= minDur && mediaFinished) || elapsed >= hardMaxDur)
                 {
-                    FinishIntroAndTransition();
+                    FinishIntroAndTransition(false);
                 }
             }
 
-            // Smooth alpha ramp
             if (_ramping)
             {
                 double t = _rampDurationMs <= 1 ? 1.0 : (DateTime.Now - _rampStart).TotalMilliseconds / _rampDurationMs;
@@ -1072,7 +1319,6 @@ namespace AgySplashLauncher
                 }
                 else
                 {
-                    // Smooth S-curve (ease-in-out) for cinematic 3s fade-out
                     double ease = t * t * (3.0 - 2.0 * t);
                     _currentAlpha = _rampFrom + (_rampTo - _rampFrom) * ease;
                     ApplyCurrentAlpha();
@@ -1114,6 +1360,7 @@ namespace AgySplashLauncher
             var procs = Process.GetProcessesByName("Antigravity");
             if (procs.Length == 0) return IntPtr.Zero;
             var pids = new HashSet<uint>(procs.Select(p => (uint)p.Id));
+            foreach (var p in procs) { try { p.Dispose(); } catch { } }
             IntPtr best = IntPtr.Zero;
             long bestArea = 0;
 
@@ -1157,6 +1404,7 @@ namespace AgySplashLauncher
                         if (loaded != null)
                         {
                             if (loaded.audio == null) loaded.audio = new AudioConfig();
+                            if (loaded.quietHours == null) loaded.quietHours = new QuietHoursConfig();
                             cfg = loaded;
                         }
                     }
@@ -1243,6 +1491,9 @@ namespace AgySplashLauncher
         {
             try
             {
+                UnregisterEscHotkey();
+                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+                SystemEvents.SessionSwitch -= OnSessionSwitch;
                 _tickTimer.Stop();
                 _scanTimer.Stop();
                 if (_watcher != null) _watcher.Dispose();
@@ -1261,7 +1512,7 @@ namespace AgySplashLauncher
         [STAThread]
         static void Main(string[] args)
         {
-            Native.SetProcessDPIAware();
+            Native.EnablePerMonitorDpiV2();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -1289,7 +1540,6 @@ namespace AgySplashLauncher
             {
                 if (!createdNew)
                 {
-                    // Daemon already running: forward instant command via control.json and exit immediately!
                     string action = stopCmd ? "exit-daemon" : (playNow ? "play-intro" : "");
                     if (!string.IsNullOrEmpty(action))
                     {

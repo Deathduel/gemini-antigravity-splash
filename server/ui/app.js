@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Antigravity Cyber Splash", version: "2.1.0" }, {});
+const app = new App({ name: "Antigravity Cyber Splash", version: "1.1.0" }, {});
 let currentState = null;
 let livePushTimer = null;
 const $ = (id) => document.getElementById(id);
@@ -14,7 +14,7 @@ function showToast(msg, isError = false) {
   el.textContent = msg;
   el.className = "toast show" + (isError ? " error" : "");
   clearTimeout(window.__toastTimer);
-  window.__toastTimer = setTimeout(() => { el.className = "toast"; }, 3000);
+  window.__toastTimer = setTimeout(() => { el.className = "toast"; }, 3400);
 }
 
 function renderState(state) {
@@ -22,6 +22,7 @@ function renderState(state) {
   currentState = state;
   const cfg = state.config;
   const audio = cfg.audio || {};
+  const quiet = cfg.quietHours || {};
   const daemon = state.daemon || {};
 
   const badge = $("daemonBadge");
@@ -34,7 +35,6 @@ function renderState(state) {
   }
   $("autoStartBtn").textContent = daemon.autoStart ? "🚫 关闭开机自启" : "🚀 开启开机自启守护";
 
-  // Render theme library cards (built-in + imported)
   const themeGrid = $("themeGrid");
   themeGrid.innerHTML = "";
   for (const t of state.themes || []) {
@@ -62,10 +62,7 @@ function renderState(state) {
       delBtn.onclick = async (ev) => {
         ev.stopPropagation();
         try {
-          const res = await app.callServerTool({
-            name: "delete_imported_theme",
-            arguments: { themeId: t.id },
-          });
+          const res = await app.callServerTool({ name: "delete_imported_theme", arguments: { themeId: t.id } });
           if (res?.structuredContent?.state) renderState(res.structuredContent.state);
           showToast(`已删除：${t.name}`);
         } catch (e) {
@@ -79,8 +76,16 @@ function renderState(state) {
 
   $("enabledToggle").checked = cfg.enabled !== false;
   $("playIntroToggle").checked = cfg.playIntroOnLaunch !== false;
+  $("randomToggle").checked = cfg.randomOnLaunch === true;
+  $("lowMemToggle").checked = cfg.lowMemoryIdle === true;
   $("keepAmbientToggle").checked = cfg.keepAmbientLoop === true;
   $("ambientOpacityWrap").classList.toggle("show", cfg.keepAmbientLoop === true);
+  $("mediaFit").value = cfg.mediaFit || "cover";
+
+  $("quietToggle").checked = quiet.enabled === true;
+  $("quietRangeWrap").classList.toggle("show", quiet.enabled === true);
+  $("quietStart").value = quiet.start || "23:00";
+  $("quietEnd").value = quiet.end || "08:00";
 
   const ambPct = Math.round((cfg.ambientOpacity ?? 0.22) * 100);
   $("ambientOpacity").value = ambPct;
@@ -120,13 +125,21 @@ function collectConfig() {
     enabled: $("enabledToggle").checked,
     theme: currentState?.config?.theme || "cyber-mecha-v1",
     playIntroOnLaunch: $("playIntroToggle").checked,
+    randomOnLaunch: $("randomToggle").checked,
+    lowMemoryIdle: $("lowMemToggle").checked,
     keepAmbientLoop: $("keepAmbientToggle").checked,
+    mediaFit: $("mediaFit").value,
     ambientOpacity: Number($("ambientOpacity").value) / 100,
     introDurationMs: Number($("introDuration").value),
     tagline: $("tagline").value.trim() || "ANTIGRAVITY // NEURAL CORE",
     subtitle: $("subtitle").value.trim(),
     accentColor: $("accentColor").value,
     secondaryColor: $("secondaryColor").value,
+    quietHours: {
+      enabled: $("quietToggle").checked,
+      start: $("quietStart").value || "23:00",
+      end: $("quietEnd").value || "08:00",
+    },
     audio: {
       sfxEnabled: $("sfxToggle").checked,
       voiceEnabled: $("voiceToggle").checked,
@@ -140,10 +153,7 @@ function collectConfig() {
 }
 
 async function saveConfig(silent = false) {
-  const res = await app.callServerTool({
-    name: "update_splash_config",
-    arguments: collectConfig(),
-  });
+  const res = await app.callServerTool({ name: "update_splash_config", arguments: collectConfig() });
   if (res?.structuredContent) renderState(res.structuredContent);
   if (!silent) showToast("已保存并实时生效");
 }
@@ -153,27 +163,51 @@ function scheduleLiveSave() {
   livePushTimer = setTimeout(() => { saveConfig(true).catch(() => {}); }, 100);
 }
 
-$("ambientOpacity").addEventListener("input", (e) => {
-  $("ambientOpacityVal").textContent = `${e.target.value}%`;
-  scheduleLiveSave();
-});
-$("introDuration").addEventListener("input", (e) => {
-  $("introDurationVal").textContent = `${e.target.value} ms`;
-  scheduleLiveSave();
-});
-$("volumeRange").addEventListener("input", (e) => {
-  $("volumeVal").textContent = `${e.target.value}%`;
-  scheduleLiveSave();
-});
-$("keepAmbientToggle").addEventListener("change", (e) => {
-  $("ambientOpacityWrap").classList.toggle("show", e.target.checked);
-  scheduleLiveSave();
-});
-for (const id of ["enabledToggle", "playIntroToggle", "sfxToggle", "voiceToggle", "mechaFilterToggle", "voiceSource", "voicePreset", "accentColor", "secondaryColor"]) {
+$("ambientOpacity").addEventListener("input", (e) => { $("ambientOpacityVal").textContent = `${e.target.value}%`; scheduleLiveSave(); });
+$("introDuration").addEventListener("input", (e) => { $("introDurationVal").textContent = `${e.target.value} ms`; scheduleLiveSave(); });
+$("volumeRange").addEventListener("input", (e) => { $("volumeVal").textContent = `${e.target.value}%`; scheduleLiveSave(); });
+$("keepAmbientToggle").addEventListener("change", (e) => { $("ambientOpacityWrap").classList.toggle("show", e.target.checked); scheduleLiveSave(); });
+$("quietToggle").addEventListener("change", (e) => { $("quietRangeWrap").classList.toggle("show", e.target.checked); scheduleLiveSave(); });
+
+for (const id of [
+  "enabledToggle", "playIntroToggle", "randomToggle", "lowMemToggle", "mediaFit",
+  "quietStart", "quietEnd", "sfxToggle", "voiceToggle", "mechaFilterToggle",
+  "voiceSource", "voicePreset", "accentColor", "secondaryColor"
+]) {
   $(id).addEventListener("change", scheduleLiveSave);
 }
 
 $("saveBtn").addEventListener("click", () => saveConfig(false).catch((e) => showToast("保存失败: " + e.message, true)));
+
+$("genNeuralBtn").addEventListener("click", async () => {
+  const text = $("neuralTextInput").value.trim();
+  if (!text) {
+    showToast("请先输入要合成的开机台词", true);
+    return;
+  }
+  const btn = $("genNeuralBtn");
+  btn.disabled = true;
+  btn.textContent = "⏳ 正在合成神经语音...";
+  try {
+    const res = await app.callServerTool({
+      name: "generate_neural_voice",
+      arguments: {
+        text,
+        voice: $("neuralVoiceSelect").value,
+        rate: $("neuralRateSelect").value,
+      },
+    });
+    const sc = res?.structuredContent;
+    if (sc?.state) renderState(sc.state);
+    const engineLabel = sc?.generated?.engine === "edge-neural" ? "Edge AI 神经语音" : "本地系统语音(离线回退)";
+    showToast(`已生成并设为开机语音（引擎：${engineLabel}）`);
+  } catch (e) {
+    showToast("合成失败: " + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "✨ 一键生成并应用";
+  }
+});
 
 async function handleImportAnimation() {
   try {
@@ -181,11 +215,8 @@ async function handleImportAnimation() {
     const res = await app.callServerTool({ name: "import_animation", arguments: {} });
     const sc = res?.structuredContent;
     if (sc?.state) renderState(sc.state);
-    if (sc?.cancelled) {
-      showToast("已取消导入");
-    } else if (sc?.imported) {
-      showToast(`已导入并切换为：${sc.imported.name}`);
-    }
+    if (sc?.cancelled) showToast("已取消导入");
+    else if (sc?.imported) showToast(`已导入并切换为：${sc.imported.name}`);
   } catch (e) {
     showToast("导入失败: " + e.message, true);
   }
@@ -210,7 +241,7 @@ $("importVoiceBtn").addEventListener("click", async () => {
 $("clearVoiceBtn").addEventListener("click", async () => {
   $("customVoicePath").value = "";
   await saveConfig(true);
-  showToast("已恢复使用内置开机语音");
+  showToast("已恢复使用内置开机语音预设");
 });
 
 $("playNowBtn").addEventListener("click", async () => {
@@ -221,7 +252,7 @@ $("playNowBtn").addEventListener("click", async () => {
       arguments: { action: "play-intro", theme: currentState?.config?.theme || "cyber-mecha-v1" },
     });
     if (res?.structuredContent?.state) renderState(res.structuredContent.state);
-    showToast("正在播放开机动画（完整播完后自动关闭）...");
+    showToast("正在播放开机动画（按 Esc 或点右上角可秒跳）...");
   } catch (e) {
     showToast("播放失败: " + e.message, true);
   }
