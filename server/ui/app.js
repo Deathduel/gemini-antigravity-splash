@@ -1,0 +1,287 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+} from "@modelcontextprotocol/ext-apps";
+
+const app = new App({ name: "Antigravity Cyber Splash", version: "2.1.0" }, {});
+let currentState = null;
+let livePushTimer = null;
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg, isError = false) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "toast show" + (isError ? " error" : "");
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => { el.className = "toast"; }, 3000);
+}
+
+function renderState(state) {
+  if (!state || !state.config) return;
+  currentState = state;
+  const cfg = state.config;
+  const audio = cfg.audio || {};
+  const daemon = state.daemon || {};
+
+  const badge = $("daemonBadge");
+  if (daemon.running) {
+    badge.textContent = daemon.autoStart ? "托盘守护运行中 · 已自启" : "托盘守护运行中 ⚡";
+    badge.className = "badge active";
+  } else {
+    badge.textContent = "守护未启动（点击播放自动拉起）";
+    badge.className = "badge";
+  }
+  $("autoStartBtn").textContent = daemon.autoStart ? "🚫 关闭开机自启" : "🚀 开启开机自启守护";
+
+  // Render theme library cards (built-in + imported)
+  const themeGrid = $("themeGrid");
+  themeGrid.innerHTML = "";
+  for (const t of state.themes || []) {
+    const card = document.createElement("div");
+    card.className = "theme-card" + (cfg.theme === t.id ? " active" : "");
+    card.innerHTML = `
+      <div class="theme-top">
+        <div class="theme-title">${t.name}</div>
+        <span class="theme-tag">${t.imported ? "已导入" : "内置"}</span>
+      </div>
+      <div class="theme-id">${t.id}</div>
+      <div class="theme-desc">${t.description || ""}</div>
+    `;
+    card.onclick = () => {
+      cfg.theme = t.id;
+      renderState(state);
+      scheduleLiveSave();
+      showToast(`已切换开机动画：${t.name}`);
+    };
+    if (t.imported) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "del-btn";
+      delBtn.textContent = "删除此导入动画";
+      delBtn.onclick = async (ev) => {
+        ev.stopPropagation();
+        try {
+          const res = await app.callServerTool({
+            name: "delete_imported_theme",
+            arguments: { themeId: t.id },
+          });
+          if (res?.structuredContent?.state) renderState(res.structuredContent.state);
+          showToast(`已删除：${t.name}`);
+        } catch (e) {
+          showToast("删除失败: " + e.message, true);
+        }
+      };
+      card.appendChild(delBtn);
+    }
+    themeGrid.appendChild(card);
+  }
+
+  $("enabledToggle").checked = cfg.enabled !== false;
+  $("playIntroToggle").checked = cfg.playIntroOnLaunch !== false;
+  $("keepAmbientToggle").checked = cfg.keepAmbientLoop === true;
+  $("ambientOpacityWrap").classList.toggle("show", cfg.keepAmbientLoop === true);
+
+  const ambPct = Math.round((cfg.ambientOpacity ?? 0.22) * 100);
+  $("ambientOpacity").value = ambPct;
+  $("ambientOpacityVal").textContent = `${ambPct}%`;
+
+  const dur = Number(cfg.introDurationMs || 3600);
+  $("introDuration").value = dur;
+  $("introDurationVal").textContent = `${dur} ms`;
+
+  $("tagline").value = cfg.tagline || "";
+  $("subtitle").value = cfg.subtitle || "";
+  $("accentColor").value = cfg.accentColor || "#00f0ff";
+  $("secondaryColor").value = cfg.secondaryColor || "#ff2a6d";
+
+  $("sfxToggle").checked = audio.sfxEnabled !== false;
+  $("voiceToggle").checked = audio.voiceEnabled !== false;
+  $("mechaFilterToggle").checked = audio.mechaFilter !== false;
+  const volPct = Math.round((audio.volume ?? 0.85) * 100);
+  $("volumeRange").value = volPct;
+  $("volumeVal").textContent = `${volPct}%`;
+  $("customVoicePath").value = audio.customVoicePath || "";
+
+  const voiceSelect = $("voicePreset");
+  voiceSelect.innerHTML = "";
+  for (const v of state.voices || []) {
+    const opt = document.createElement("option");
+    opt.value = v.id;
+    opt.textContent = v.label;
+    if (v.id === audio.voicePreset) opt.selected = true;
+    voiceSelect.appendChild(opt);
+  }
+}
+
+function collectConfig() {
+  return {
+    enabled: $("enabledToggle").checked,
+    theme: currentState?.config?.theme || "cyber-mecha-v1",
+    playIntroOnLaunch: $("playIntroToggle").checked,
+    keepAmbientLoop: $("keepAmbientToggle").checked,
+    ambientOpacity: Number($("ambientOpacity").value) / 100,
+    introDurationMs: Number($("introDuration").value),
+    tagline: $("tagline").value.trim() || "ANTIGRAVITY // NEURAL CORE",
+    subtitle: $("subtitle").value.trim(),
+    accentColor: $("accentColor").value,
+    secondaryColor: $("secondaryColor").value,
+    audio: {
+      sfxEnabled: $("sfxToggle").checked,
+      voiceEnabled: $("voiceToggle").checked,
+      voicePreset: $("voicePreset").value,
+      customVoicePath: $("customVoicePath").value.trim(),
+      mechaFilter: $("mechaFilterToggle").checked,
+      volume: Number($("volumeRange").value) / 100,
+    },
+  };
+}
+
+async function saveConfig(silent = false) {
+  const res = await app.callServerTool({
+    name: "update_splash_config",
+    arguments: collectConfig(),
+  });
+  if (res?.structuredContent) renderState(res.structuredContent);
+  if (!silent) showToast("已保存并实时生效");
+}
+
+function scheduleLiveSave() {
+  clearTimeout(livePushTimer);
+  livePushTimer = setTimeout(() => { saveConfig(true).catch(() => {}); }, 100);
+}
+
+$("ambientOpacity").addEventListener("input", (e) => {
+  $("ambientOpacityVal").textContent = `${e.target.value}%`;
+  scheduleLiveSave();
+});
+$("introDuration").addEventListener("input", (e) => {
+  $("introDurationVal").textContent = `${e.target.value} ms`;
+  scheduleLiveSave();
+});
+$("volumeRange").addEventListener("input", (e) => {
+  $("volumeVal").textContent = `${e.target.value}%`;
+  scheduleLiveSave();
+});
+$("keepAmbientToggle").addEventListener("change", (e) => {
+  $("ambientOpacityWrap").classList.toggle("show", e.target.checked);
+  scheduleLiveSave();
+});
+for (const id of ["enabledToggle", "playIntroToggle", "sfxToggle", "voiceToggle", "mechaFilterToggle", "voicePreset", "accentColor", "secondaryColor"]) {
+  $(id).addEventListener("change", scheduleLiveSave);
+}
+
+$("saveBtn").addEventListener("click", () => saveConfig(false).catch((e) => showToast("保存失败: " + e.message, true)));
+
+async function handleImportAnimation() {
+  try {
+    showToast("请在弹出的系统文件框中选择动画文件...");
+    const res = await app.callServerTool({ name: "import_animation", arguments: {} });
+    const sc = res?.structuredContent;
+    if (sc?.state) renderState(sc.state);
+    if (sc?.cancelled) {
+      showToast("已取消导入");
+    } else if (sc?.imported) {
+      showToast(`已导入并切换为：${sc.imported.name}`);
+    }
+  } catch (e) {
+    showToast("导入失败: " + e.message, true);
+  }
+}
+
+$("importAnimBtn").addEventListener("click", handleImportAnimation);
+$("importAnimBtn2").addEventListener("click", handleImportAnimation);
+
+$("importVoiceBtn").addEventListener("click", async () => {
+  try {
+    showToast("请在弹出的文件框中选择语音文件...");
+    const res = await app.callServerTool({ name: "import_voice", arguments: {} });
+    const sc = res?.structuredContent;
+    if (sc?.state) renderState(sc.state);
+    if (sc?.cancelled) showToast("已取消选择语音");
+    else if (sc?.savedPath) showToast("已导入自定义开机语音");
+  } catch (e) {
+    showToast("语音导入失败: " + e.message, true);
+  }
+});
+
+$("clearVoiceBtn").addEventListener("click", async () => {
+  $("customVoicePath").value = "";
+  await saveConfig(true);
+  showToast("已恢复使用内置开机语音");
+});
+
+$("playNowBtn").addEventListener("click", async () => {
+  try {
+    await saveConfig(true);
+    const res = await app.callServerTool({
+      name: "preview_splash",
+      arguments: { action: "play-intro", theme: currentState?.config?.theme || "cyber-mecha-v1" },
+    });
+    if (res?.structuredContent?.state) renderState(res.structuredContent.state);
+    showToast("正在播放开机动画（完整播完后自动关闭）...");
+  } catch (e) {
+    showToast("播放失败: " + e.message, true);
+  }
+});
+
+$("stopOverlayBtn").addEventListener("click", async () => {
+  try {
+    const res = await app.callServerTool({ name: "preview_splash", arguments: { action: "stop-overlay" } });
+    if (res?.structuredContent?.state) renderState(res.structuredContent.state);
+    showToast("已关闭当前画面");
+  } catch (e) {
+    showToast("操作失败: " + e.message, true);
+  }
+});
+
+$("autoStartBtn").addEventListener("click", async () => {
+  try {
+    const currentlyOn = !!currentState?.daemon?.autoStart;
+    const res = await app.callServerTool({
+      name: "manage_shortcut",
+      arguments: { action: currentlyOn ? "disable-autostart" : "enable-autostart" },
+    });
+    if (res?.structuredContent) renderState(res.structuredContent);
+    showToast(currentlyOn ? "已关闭开机自启" : "已开启开机自启守护进程");
+  } catch (e) {
+    showToast("操作失败: " + e.message, true);
+  }
+});
+
+$("exitDaemonBtn").addEventListener("click", async () => {
+  try {
+    const res = await app.callServerTool({ name: "preview_splash", arguments: { action: "exit-daemon" } });
+    if (res?.structuredContent?.state) renderState(res.structuredContent.state);
+    showToast("已停止后台托盘守护进程");
+  } catch (e) {
+    showToast("停止失败: " + e.message, true);
+  }
+});
+
+app.ontoolresult = (result) => {
+  if (result?.structuredContent) {
+    const sc = result.structuredContent;
+    renderState(sc.state ? sc.state : sc);
+  }
+};
+app.onhostcontextchanged = (ctx) => {
+  if (ctx.theme) applyDocumentTheme(ctx.theme);
+  if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+};
+
+await app.connect();
+const ctx = app.getHostContext();
+if (ctx?.theme) applyDocumentTheme(ctx.theme);
+if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+
+if (!currentState) {
+  try {
+    const res = await app.callServerTool({ name: "get_splash_status", arguments: {} });
+    if (res?.structuredContent) renderState(res.structuredContent);
+    else if (res?.content?.[0]?.text) renderState(JSON.parse(res.content[0].text));
+  } catch (e) {
+    $("daemonBadge").textContent = "连接失败";
+    showToast("初始化失败: " + (e?.message || e), true);
+  }
+}

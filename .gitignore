@@ -1,0 +1,16 @@
+# Build & runtime outputs
+launcher/bin/
+launcher/vendor/
+server/node_modules/
+server/ui/dist/
+data/
+dist/
+.npm-cache/
+
+# Audio binaries can be regenerated via scripts/generate-voices.ps1, keep folder structure
+*.log
+*.tmp
+*.zip
+*.nupkg
+.DS_Store
+Thumbs.db

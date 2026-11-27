@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Antigravity Cyber Splash Control</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0b1019);
+    --bg2: var(--color-background-secondary, #121a27);
+    --fg: var(--color-text-primary, #e6f4ff);
+    --fg2: var(--color-text-secondary, #8fa6bd);
+    --border: var(--color-border-primary, rgba(0, 240, 255, 0.22));
+    --cyan: #00f0ff;
+    --pink: #ff2a6d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font-sans, "Segoe UI", system-ui, sans-serif);
+    padding: 18px; line-height: 1.45;
+  }
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 12px; margin-bottom: 16px;
+  }
+  .header h1 {
+    font-size: 16px; letter-spacing: 1.5px; text-transform: uppercase;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  .badge {
+    font-size: 11px; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--fg2);
+  }
+  .badge.active { border-color: var(--cyan); color: var(--cyan); background: rgba(0, 240, 255, 0.1); }
+  .section {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; margin-bottom: 14px;
+  }
+  .section-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 12px; gap: 10px;
+  }
+  .section-title {
+    font-size: 12px; font-weight: 700; letter-spacing: 1.2px;
+    text-transform: uppercase; color: var(--fg2);
+  }
+  .theme-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .theme-card {
+    position: relative; text-align: left; cursor: pointer; background: transparent; color: var(--fg);
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px; transition: all 0.15s;
+  }
+  .theme-card:hover { border-color: var(--cyan); }
+  .theme-card.active {
+    border-color: var(--cyan);
+    box-shadow: 0 0 0 1px var(--cyan), inset 0 0 16px rgba(0, 240, 255, 0.12);
+  }
+  .theme-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .theme-title { font-weight: 700; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .theme-tag {
+    font-size: 10px; padding: 1px 6px; border-radius: 4px;
+    border: 1px solid rgba(0,240,255,0.35); color: var(--cyan); flex-shrink: 0;
+  }
+  .theme-id { font-size: 11px; color: var(--cyan); margin: 3px 0 6px; font-family: monospace; opacity: 0.8; }
+  .theme-desc { font-size: 11.5px; color: var(--fg2); }
+  .del-btn {
+    margin-top: 8px; font-size: 11px; padding: 2px 8px; border-radius: 4px;
+    background: transparent; color: var(--pink); border: 1px solid rgba(255,42,109,0.45); cursor: pointer;
+  }
+  .del-btn:hover { background: rgba(255,42,109,0.16); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+  .field label { font-size: 12px; color: var(--fg2); display: flex; justify-content: space-between; }
+  .inline-input { display: flex; gap: 8px; }
+  input[type="text"], select {
+    background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 10px; font-size: 12.5px; width: 100%;
+  }
+  input[type="color"] { width: 100%; height: 32px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .checks { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 12px; }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  button.btn {
+    cursor: pointer; border-radius: 7px; padding: 8px 14px; font-size: 12.5px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--bg); color: var(--fg); transition: all 0.15s;
+    white-space: nowrap;
+  }
+  button.btn:hover { border-color: var(--cyan); color: var(--cyan); }
+  button.btn.primary {
+    background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(255, 42, 109, 0.22));
+    border-color: var(--cyan); color: var(--fg);
+  }
+  button.btn.accent { border-color: rgba(0,240,255,0.55); color: var(--cyan); }
+  button.btn.danger:hover { border-color: var(--pink); color: var(--pink); }
+  .hint { font-size: 11.5px; color: var(--fg2); margin-top: 8px; }
+  .ambient-extra { display: none; }
+  .ambient-extra.show { display: block; }
+  .toast {
+    position: fixed; bottom: 16px; right: 16px; background: #0d1624; color: var(--cyan);
+    border: 1px solid var(--cyan); border-radius: 8px; padding: 8px 14px; font-size: 12px;
+    opacity: 0; pointer-events: none; transform: translateY(8px); transition: all 0.2s ease;
+    z-index: 99;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.error { color: var(--pink); border-color: var(--pink); }
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1><span class="dot"></span>Antigravity Cyber Splash</h1>
+    <span class="badge" id="daemonBadge">检测中...</span>
+  </div>
+
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">01 // 即时控制</div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="playNowBtn">▶ 立即播放开机动画</button>
+      <button class="btn accent" id="importAnimBtn">📂 导入新开机动画（视频/GIF/图片/HTML）</button>
+      <button class="btn" id="stopOverlayBtn">⏹ 立即关闭画面</button>
+      <button class="btn" id="autoStartBtn">🚀 开启开机自启守护</button>
+      <button class="btn danger" id="exitDaemonBtn">✕ 停止托盘守护</button>
+    </div>
+    <div class="hint">动画播完后自动平滑淡出并彻底消失（不留浮层）。支持一键导入任意 MP4 / WebM / GIF / WebP / PNG / SVG / HTML 随时替换。</div>
+  </div>
+
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">02 // 开机动画库（点击即可切换）</div>
+      <button class="btn accent" id="importAnimBtn2" style="padding:5px 10px;font-size:11.5px;">+ 导入本地动画</button>
+    </div>
+    <div class="theme-grid" id="themeGrid"></div>
+  </div>
+
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">03 // 播放与视觉参数</div>
+    </div>
+    <div class="checks">
+      <label class="check"><input type="checkbox" id="enabledToggle" checked /> 启用启动动画</label>
+      <label class="check"><input type="checkbox" id="playIntroToggle" checked /> 打开 Antigravity 时自动播放</label>
+      <label class="check"><input type="checkbox" id="keepAmbientToggle" /> 播完后保留半透明循环浮层（默认关闭）</label>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label><span>最短展示时长（有语音/视频时自动等播完）</span><span id="introDurationVal">3600 ms</span></label>
+        <input type="range" id="introDuration" min="1600" max="8000" step="200" value="3600" />
+      </div>
+      <div class="field ambient-extra" id="ambientOpacityWrap">
+        <label><span>循环浮层不透明度</span><span id="ambientOpacityVal">22%</span></label>
+        <input type="range" id="ambientOpacity" min="5" max="60" step="1" value="22" />
+      </div>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label>标题标语（用 // 分隔主副标题）</label>
+        <input type="text" id="tagline" placeholder="ANTIGRAVITY // NEURAL CORE" />
+      </div>
+      <div class="field">
+        <label>底部字幕（留空则隐藏）</label>
+        <input type="text" id="subtitle" placeholder="Antigravity neural core online. Gravity dampeners engaged." />
+      </div>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label>主霓虹色</label>
+        <input type="color" id="accentColor" value="#00f0ff" />
+      </div>
+      <div class="field">
+        <label>辅助警示色</label>
+        <input type="color" id="secondaryColor" value="#ff2a6d" />
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">04 // 机械音效与开机语音</div>
+    </div>
+    <div class="checks">
+      <label class="check"><input type="checkbox" id="sfxToggle" checked /> 机械伺服/液压音效</label>
+      <label class="check"><input type="checkbox" id="voiceToggle" checked /> 开机语音播报（自动完整播完）</label>
+      <label class="check"><input type="checkbox" id="mechaFilterToggle" checked /> 机甲无线电声效滤波</label>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label>内置开机语音</label>
+        <select id="voicePreset"></select>
+      </div>
+      <div class="field">
+        <label><span>总音量</span><span id="volumeVal">85%</span></label>
+        <input type="range" id="volumeRange" min="0" max="100" step="5" value="85" />
+      </div>
+    </div>
+    <div class="field">
+      <label>自定义本地语音（留空则使用上方内置语音）</label>
+      <div class="inline-input">
+        <input type="text" id="customVoicePath" placeholder="点击右侧按钮选择 .wav / .mp3 / .ogg 语音文件" />
+        <button class="btn accent" id="importVoiceBtn">🎙 选择语音</button>
+        <button class="btn" id="clearVoiceBtn">清除</button>
+      </div>
+    </div>
+    <div class="actions" style="margin-top:8px;">
+      <button class="btn" id="saveBtn">💾 保存文字/路径设置</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <!-- INLINE_SCRIPT -->
+</body>
+</html>

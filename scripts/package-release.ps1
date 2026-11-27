@@ -1,0 +1,61 @@
+param(
+    [string]$Version = "1.0.0"
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$distDir = Join-Path $root "dist"
+$stageDir = Join-Path $distDir "antigravity-splash"
+$zipPath = Join-Path $distDir "antigravity-splash-v$Version-win-x64.zip"
+
+if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+# Copy plugin bundle ready to drop into ~/.gemini/config/plugins/antigravity-splash
+Copy-Item "$root\plugin\*" $stageDir -Recurse -Force
+Copy-Item "$root\config.default.json" $stageDir -Force
+Copy-Item "$root\README.md" $stageDir -Force
+Copy-Item "$root\LICENSE" $stageDir -Force
+
+foreach ($sub in @("themes", "audio", "scripts")) {
+    $dest = Join-Path $stageDir $sub
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    Copy-Item (Join-Path $root "$sub\*") $dest -Recurse -Force
+}
+
+$launcherDest = Join-Path $stageDir "launcher\bin"
+New-Item -ItemType Directory -Force -Path $launcherDest | Out-Null
+Copy-Item "$root\launcher\bin\*" $launcherDest -Force
+
+$serverDest = Join-Path $stageDir "server"
+$uiDistDest = Join-Path $serverDest "ui\dist"
+New-Item -ItemType Directory -Force -Path $uiDistDest | Out-Null
+Copy-Item "$root\server\ui\dist\panel.html" $uiDistDest -Force
+
+# Bundle mcp-server.mjs with esbuild into a single zero-dependency ESM file (no node_modules needed!)
+$esbuildBin = Join-Path $root "server\node_modules\.bin\esbuild.cmd"
+$bundledServer = Join-Path $serverDest "mcp-server.mjs"
+$esmBanner = 'import { createRequire as __cr } from "node:module"; const require = __cr(import.meta.url);'
+& $esbuildBin (Join-Path $root "server\mcp-server.mjs") `
+    --bundle --platform=node --format=esm --target=node18 `
+    --banner:js="$esmBanner" `
+    --outfile="$bundledServer"
+if ($LASTEXITCODE -ne 0) { throw "esbuild server bundle failed" }
+
+# Add a one-click release installer script at root of zip
+$releaseInstall = @'
+$ErrorActionPreference = "Stop"
+$dest = "$env:USERPROFILE\.gemini\config\plugins\antigravity-splash"
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
+Copy-Item "$PSScriptRoot\*" $dest -Recurse -Force -Exclude "install.ps1"
+Write-Host "Installed Antigravity Cyber Splash plugin to: $dest"
+Write-Host "Open Antigravity -> Sidebar -> Cyber Splash to preview or enable auto-start."
+'@
+Set-Content -Path (Join-Path $stageDir "install.ps1") -Value $releaseInstall -Encoding UTF8
+
+Compress-Archive -Path "$stageDir\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+Remove-Item $stageDir -Recurse -Force
+
+$zipInfo = Get-Item $zipPath
+Write-Host "Packaged release archive: $($zipInfo.FullName) ($([math]::Round($zipInfo.Length / 1MB, 2)) MB)"

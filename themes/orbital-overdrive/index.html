@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>ANTIGRAVITY // ORBITAL OVERDRIVE</title>
+<style>
+  :root { --accent: #00f0ff; --secondary: #ff2a6d; }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #05070d; color: #eafaff;
+    font-family: "Consolas", "Microsoft YaHei UI", monospace;
+  }
+  #wrap {
+    position: relative; width: 100vw; height: 100vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.16), rgba(5, 7, 13, 0.98) 68%);
+  }
+  .frame {
+    position: absolute; inset: 12px; pointer-events: none;
+    border: 1px solid rgba(0, 240, 255, 0.35);
+    clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px), 0 18px);
+  }
+  .hero { display: flex; flex-direction: column; align-items: center; transition: opacity 0.6s ease, transform 0.6s ease; }
+  #wrap.phase-ambient .hero { opacity: 0.45; transform: scale(1.32); }
+  #wrap.phase-ambient .text-block, #wrap.phase-ambient .sync-bar-wrap { opacity: 0; }
+  .orbit {
+    width: 190px; height: 190px; position: relative;
+    display: flex; align-items: center; justify-content: center; margin-bottom: 22px;
+  }
+  .ring {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 2.5px solid transparent;
+    border-top-color: var(--accent); border-right-color: var(--secondary);
+    animation: rot 2.2s linear infinite; filter: drop-shadow(0 0 12px var(--accent));
+  }
+  .ring.r2 {
+    inset: 18px; border-top-color: var(--secondary); border-left-color: var(--accent);
+    animation: rotRev 1.5s linear infinite;
+  }
+  #wrap.phase-ambient .ring { animation-duration: 14s; }
+  #wrap.phase-ambient .ring.r2 { animation-duration: 9s; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  @keyframes rotRev { to { transform: rotate(-360deg); } }
+  .logo-tri {
+    width: 56px; height: 56px;
+    clip-path: polygon(50% 6%, 94% 90%, 66% 90%, 50% 54%, 34% 90%, 6% 90%);
+    background: linear-gradient(135deg, var(--accent), var(--secondary));
+    box-shadow: 0 0 24px var(--accent);
+  }
+  .text-block { text-align: center; transition: opacity 0.45s ease; }
+  h1 {
+    font-size: 30px; letter-spacing: 8px; font-weight: 800;
+    text-shadow: 0 0 18px var(--accent), 2px 0 0 var(--secondary);
+  }
+  .sub { margin-top: 8px; font-size: 12px; letter-spacing: 3px; color: var(--accent); opacity: 0.88; }
+  .subtitle { margin-top: 16px; font-size: 14px; letter-spacing: 2px; color: #eefbff; opacity: 0.9; }
+  .sync-bar-wrap { margin-top: 24px; width: min(380px, 72vw); transition: opacity 0.4s ease; }
+  .sync-bar-head { display: flex; justify-content: space-between; font-size: 11px; letter-spacing: 2px; color: var(--accent); margin-bottom: 6px; }
+  .sync-track { width: 100%; height: 6px; background: rgba(0,240,255,0.12); border: 1px solid rgba(0,240,255,0.32); overflow: hidden; }
+  .sync-fill { width: 0%; height: 100%; background: linear-gradient(90deg, var(--accent), #7ef9ff 65%, var(--secondary)); box-shadow: 0 0 12px var(--accent); }
+</style>
+</head>
+<body>
+<div id="wrap" class="phase-idle">
+  <div class="frame"></div>
+  <div class="hero">
+    <div class="orbit">
+      <div class="ring"></div>
+      <div class="ring r2"></div>
+      <div class="logo-tri"></div>
+    </div>
+    <div class="text-block">
+      <h1 id="t1">ANTIGRAVITY</h1>
+      <div class="sub" id="t2">OVERDRIVE // LINK ONLINE</div>
+      <div class="subtitle" id="subLine"></div>
+    </div>
+    <div class="sync-bar-wrap">
+      <div class="sync-bar-head"><span>OVERDRIVE SYNC</span><span id="pctLabel">0%</span></div>
+      <div class="sync-track"><div class="sync-fill" id="syncFill"></div></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  let init = window.AGY_SPLASH_INIT || { config: { audio: {} }, audioBaseUrl: "https://audio.local/" };
+  let activeVoice = null;
+  let rafId = 0;
+  let introStart = 0;
+  let targetTotalMs = 3600;
+  let mediaCompleted = false;
+  let curPhase = "idle";
+  const wrap = document.getElementById("wrap");
+  const syncFill = document.getElementById("syncFill");
+  const pctLabel = document.getElementById("pctLabel");
+
+  function postHost(m) { try { window.chrome.webview.postMessage(m); } catch (_) {} }
+  function applyCfg() {
+    const cfg = init.config || {};
+    if (cfg.accentColor) document.documentElement.style.setProperty("--accent", cfg.accentColor);
+    if (cfg.secondaryColor) document.documentElement.style.setProperty("--secondary", cfg.secondaryColor);
+    if (cfg.tagline) {
+      const p = String(cfg.tagline).split("//").map(s => s.trim());
+      document.getElementById("t1").textContent = p[0] || "ANTIGRAVITY";
+      document.getElementById("t2").textContent = p[1] || "OVERDRIVE // LINK ONLINE";
+    }
+    document.getElementById("subLine").textContent = cfg.subtitle || "";
+  }
+
+  function tick(now) {
+    if (curPhase !== "intro") { rafId = 0; return; }
+    const elapsed = now - introStart;
+    let ratio = elapsed / Math.max(1200, targetTotalMs);
+    if (!mediaCompleted && init.config?.audio?.voiceEnabled !== false) ratio = Math.min(0.98, ratio);
+    if (mediaCompleted) ratio = 1;
+    const clamped = Math.max(0, Math.min(1, ratio));
+    syncFill.style.width = (clamped * 100).toFixed(1) + "%";
+    pctLabel.textContent = Math.round(clamped * 100) + "%";
+    rafId = requestAnimationFrame(tick);
+  }
+
+  async function playAudio() {
+    try { if (activeVoice) { activeVoice.stop(); activeVoice = null; } } catch (_) {}
+    const audioCfg = init.config?.audio || {};
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    const vol = Math.max(0, Math.min(1, Number(audioCfg.volume ?? 0.85)));
+    if (audioCfg.sfxEnabled !== false) {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(110, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.35);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.18 * vol, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(now); osc.stop(now + 0.48);
+    }
+    if (audioCfg.voiceEnabled !== false) {
+      const url = init.customVoiceUrl || ((init.audioBaseUrl || "https://audio.local/") + (audioCfg.voicePreset || "tactical-zh") + ".wav");
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+        const minDur = Math.max(1600, Number(init.config?.introDurationMs || 3600));
+        targetTotalMs = Math.max(minDur, Math.ceil(buf.duration * 1000) + 120 + 350);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        activeVoice = src;
+        const g = ctx.createGain(); g.gain.value = vol;
+        src.connect(g); g.connect(ctx.destination);
+        postHost("media-playing");
+        src.onended = () => {
+          mediaCompleted = true;
+          setTimeout(() => postHost("intro-done"), 350);
+        };
+        src.start(ctx.currentTime + 0.12);
+      } catch (_) { mediaCompleted = true; postHost("intro-done"); }
+    }
+  }
+
+  window.__agyUpdateConfig = (n) => { init = n || init; applyCfg(); };
+  window.__agySetPhase = (p) => {
+    curPhase = p || "idle";
+    applyCfg();
+    wrap.className = "phase-" + curPhase;
+    if (curPhase === "intro") {
+      introStart = performance.now();
+      targetTotalMs = Math.max(1600, Number(init.config?.introDurationMs || 3600));
+      mediaCompleted = false;
+      syncFill.style.width = "0%";
+      pctLabel.textContent = "0%";
+      playAudio();
+      if (!rafId) rafId = requestAnimationFrame(tick);
+    } else {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      try { if (activeVoice) { activeVoice.stop(); activeVoice = null; } } catch (_) {}
+    }
+  };
+
+  applyCfg();
+})();
+</script>
+</body>
+</html>

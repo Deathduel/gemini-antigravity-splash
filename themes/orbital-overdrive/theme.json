@@ -1,0 +1,16 @@
+{
+  "id": "orbital-overdrive",
+  "name": "Orbital Overdrive",
+  "description": "极速赛博霓虹版：黑曜石全息星环、故障艺术标题闪现与机械脉冲声效，适合短时长快启。",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "window": {
+    "width": 660,
+    "height": 360,
+    "chamfer": 22
+  },
+  "timing": {
+    "minDurationMs": 1400,
+    "exitDurationMs": 260
+  }
+}

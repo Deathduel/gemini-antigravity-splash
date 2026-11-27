@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "theme": "cyber-mecha-v1",
+  "playIntroOnLaunch": true,
+  "keepAmbientLoop": false,
+  "ambientOpacity": 0.22,
+  "introDurationMs": 3600,
+  "tagline": "ANTIGRAVITY // NEURAL CORE",
+  "subtitle": "Antigravity neural core online. Gravity dampeners engaged.",
+  "accentColor": "#00f0ff",
+  "secondaryColor": "#ff2a6d",
+  "audio": {
+    "sfxEnabled": true,
+    "voiceEnabled": true,
+    "voicePreset": "cyber-zh",
+    "customVoicePath": "",
+    "mechaFilter": true,
+    "volume": 0.85
+  }
+}

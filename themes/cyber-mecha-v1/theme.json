@@ -1,0 +1,16 @@
+{
+  "id": "cyber-mecha-v1",
+  "name": "Cyber Mecha Core",
+  "description": "重装赛博机甲启动舱：双开液压装甲快门、多层矢量反应堆齿轮、HUD 战术自检与实时语音声波频谱。",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "window": {
+    "width": 780,
+    "height": 450,
+    "chamfer": 26
+  },
+  "timing": {
+    "minDurationMs": 2200,
+    "exitDurationMs": 340
+  }
+}
