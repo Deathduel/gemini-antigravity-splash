@@ -98,12 +98,12 @@ function readConfig() {
   let base = structuredClone(DEFAULT_CONFIG);
   try {
     if (fs.existsSync(DEFAULT_CONFIG_PATH)) {
-      base = mergeConfig(base, JSON.parse(fs.readFileSync(DEFAULT_CONFIG_PATH, "utf8")));
+      base = mergeConfig(base, JSON.parse(fs.readFileSync(DEFAULT_CONFIG_PATH, "utf8").replace(/^\uFEFF/, "")));
     }
   } catch {}
   try {
     if (fs.existsSync(CONFIG_PATH)) {
-      base = mergeConfig(base, JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8")));
+      base = mergeConfig(base, JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, "")));
     }
   } catch {}
   return base;
