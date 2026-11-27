@@ -15,7 +15,8 @@ $mechaSrc = Get-Content (Join-Path $root "themes\cyber-mecha-v1\index.html") -Ra
 $mechaHead = @'
 <style>
   .shutter { display: none !important; }
-  .reactor-wrap, .telemetry-panel, .clamp-arm, .log-item, .subtitle-bar { transition: none !important; opacity: 1 !important; transform: none !important; }
+  .reactor-wrap, .telemetry-panel, .clamp-arm, .log-item { transition: none !important; opacity: 1 !important; transform: none !important; }
+  .subtitle-bar { transition: none !important; opacity: 1 !important; }
 </style>
 <script>
 window.AGY_SPLASH_INIT = {
@@ -34,7 +35,9 @@ $mechaHook = @'
 <script>
 window.addEventListener("load", () => {
   if (window.__agyUpdateConfig) window.__agyUpdateConfig(window.AGY_SPLASH_INIT);
-  document.getElementById("stage").classList.add("phase-intro", "intro-active");
+  const st = document.getElementById("stage");
+  st.classList.remove("phase-idle", "phase-ambient");
+  st.classList.add("phase-intro", "intro-active");
   document.getElementById("subtitleBar").textContent = "Antigravity neural core online. Gravity dampeners engaged.";
   document.getElementById("subtitleBar").classList.add("has-text");
   document.querySelectorAll(".log-item").forEach(el => el.classList.add("show"));
@@ -46,6 +49,7 @@ window.addEventListener("load", () => {
   document.getElementById("logVal4").textContent = "[ONLINE]"; document.getElementById("logVal4").classList.remove("warn"); document.getElementById("logVal4").classList.add("hot");
   document.getElementById("statusText").textContent = "ONLINE";
   document.getElementById("clockTag").textContent = "BOOT SEQ 03.18s";
+  document.getElementById("modeTag").textContent = "BOOT SEQUENCE";
   document.getElementById("progressFill").style.width = "88%";
   document.getElementById("globalProgressFill").style.width = "88%";
   document.getElementById("pctText").textContent = "88%";
