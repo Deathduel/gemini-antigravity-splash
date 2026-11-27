@@ -7,10 +7,10 @@
     "name": "Deathduel",
     "url": "https://github.com/Deathduel"
   },
-  "homepage": "https://github.com/Deathduel/antigravity-splash",
+  "homepage": "https://github.com/Deathduel/gemini-antigravity-splash",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Deathduel/antigravity-splash"
+    "url": "https://github.com/Deathduel/gemini-antigravity-splash"
   },
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

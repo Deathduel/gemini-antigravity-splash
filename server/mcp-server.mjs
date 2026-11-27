@@ -679,13 +679,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "manage_shortcut",
-      title: "Manage Auto-Start",
-      description: "Enable or disable automatic startup of the Cyber Splash tray daemon on Windows login.",
+      title: "Manage Auto-Start & Uninstall",
+      description: "Enable/disable automatic startup of the Cyber Splash tray daemon, or cleanly uninstall the plugin.",
       inputSchema: {
         type: "object",
         required: ["action"],
         properties: {
-          action: { type: "string", enum: ["enable-autostart", "disable-autostart", "status"] },
+          action: { type: "string", enum: ["enable-autostart", "disable-autostart", "uninstall", "status"] },
+          keepUserData: { type: "boolean", description: "When uninstalling, keep imported animations and config if true." },
         },
       },
       _meta: { ui: { visibility: ["model", "app"] } },
@@ -775,6 +776,29 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   if (name === "manage_shortcut") {
     if (args.action === "enable-autostart") await setAutoStart(true);
     else if (args.action === "disable-autostart") await setAutoStart(false);
+    else if (args.action === "uninstall") {
+      const uninstallSrc = path.join(PLUGIN_ROOT, "scripts", "uninstall.ps1");
+      const tempCopy = path.join(process.env.TEMP || "C:\\Windows\\Temp", "agy-splash-uninstall.ps1");
+      if (fs.existsSync(uninstallSrc)) {
+        fs.copyFileSync(uninstallSrc, tempCopy);
+        const psArgs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tempCopy, "-Force"];
+        if (args.keepUserData) psArgs.push("-KeepUserData");
+        const child = spawn("powershell.exe", psArgs, {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        child.unref();
+        return {
+          content: [{ type: "text", text: "Uninstall script launched: daemon stopped, auto-start cleared, and plugin directory scheduled for clean removal." }],
+          structuredContent: { uninstalled: true },
+        };
+      }
+      return {
+        content: [{ type: "text", text: "uninstall.ps1 not found." }],
+        structuredContent: { uninstalled: false, error: "uninstall.ps1 not found" },
+      };
+    }
     const state = await buildFullState();
     return { content: [{ type: "text", text: JSON.stringify(state.daemon) }], structuredContent: state };
   }

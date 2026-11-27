@@ -1,12 +1,12 @@
 ﻿param(
-    [string]$Repo = "Deathduel/antigravity-splash",
+    [string]$Repo = "Deathduel/gemini-antigravity-splash",
     [string]$Version = "1.0.0",
     [switch]$Private
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$zipPath = Join-Path $root "dist\antigravity-splash-v$Version-win-x64.zip"
+$zipPath = Join-Path $root "dist\gemini-antigravity-splash-v$Version-win-x64.zip"
 
 if (-not (Test-Path $zipPath)) {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "package-release.ps1") -Version $Version

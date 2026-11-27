@@ -261,6 +261,34 @@ $("exitDaemonBtn").addEventListener("click", async () => {
   }
 });
 
+let uninstallArmed = false;
+let uninstallResetTimer = null;
+$("uninstallBtn").addEventListener("click", async () => {
+  if (!uninstallArmed) {
+    uninstallArmed = true;
+    $("uninstallBtn").textContent = "⚠️ 再次点击确认彻底卸载";
+    showToast("将在 5 秒内等待二次确认（清理守护、自启、缓存与插件目录）", true);
+    clearTimeout(uninstallResetTimer);
+    uninstallResetTimer = setTimeout(() => {
+      uninstallArmed = false;
+      $("uninstallBtn").textContent = "🗑 彻底卸载插件";
+    }, 5000);
+    return;
+  }
+  uninstallArmed = false;
+  clearTimeout(uninstallResetTimer);
+  try {
+    await app.callServerTool({ name: "manage_shortcut", arguments: { action: "uninstall", keepUserData: false } });
+    $("daemonBadge").textContent = "已卸载";
+    $("daemonBadge").className = "badge";
+    $("uninstallBtn").textContent = "已触发卸载";
+    $("uninstallBtn").disabled = true;
+    showToast("已启动零残留卸载：关闭守护进程并清理插件与自启项");
+  } catch (e) {
+    showToast("卸载失败: " + e.message, true);
+  }
+});
+
 app.ontoolresult = (result) => {
   if (result?.structuredContent) {
     const sc = result.structuredContent;

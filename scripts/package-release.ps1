@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $distDir = Join-Path $root "dist"
 $stageDir = Join-Path $distDir "antigravity-splash"
-$zipPath = Join-Path $distDir "antigravity-splash-v$Version-win-x64.zip"
+$zipPath = Join-Path $distDir "gemini-antigravity-splash-v$Version-win-x64.zip"
 
 if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
@@ -43,16 +43,17 @@ $esmBanner = 'import { createRequire as __cr } from "node:module"; const require
     --outfile="$bundledServer"
 if ($LASTEXITCODE -ne 0) { throw "esbuild server bundle failed" }
 
-# Add a one-click release installer script at root of zip
+# Add one-click release installer & uninstaller scripts at root of zip
 $releaseInstall = @'
 $ErrorActionPreference = "Stop"
 $dest = "$env:USERPROFILE\.gemini\config\plugins\antigravity-splash"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-Copy-Item "$PSScriptRoot\*" $dest -Recurse -Force -Exclude "install.ps1"
+Copy-Item "$PSScriptRoot\*" $dest -Recurse -Force -Exclude "install.ps1","uninstall.ps1"
 Write-Host "Installed Antigravity Cyber Splash plugin to: $dest"
 Write-Host "Open Antigravity -> Sidebar -> Cyber Splash to preview or enable auto-start."
 '@
 Set-Content -Path (Join-Path $stageDir "install.ps1") -Value $releaseInstall -Encoding UTF8
+Copy-Item (Join-Path $root "scripts\uninstall.ps1") (Join-Path $stageDir "uninstall.ps1") -Force
 
 Compress-Archive -Path "$stageDir\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
 Remove-Item $stageDir -Recurse -Force

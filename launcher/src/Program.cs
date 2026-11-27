@@ -402,6 +402,9 @@ namespace AgySplashLauncher
             };
             _miAutoStart.Click += (s, e) => SetAutoStart(_miAutoStart.Checked);
 
+            var miUninstall = new ToolStripMenuItem("🗑 彻底卸载 Cyber Splash...");
+            miUninstall.Click += (s, e) => ConfirmAndUninstall();
+
             var miExit = new ToolStripMenuItem("✕ 退出 Cyber Splash");
             miExit.Click += (s, e) => ShutdownDaemon();
 
@@ -414,6 +417,7 @@ namespace AgySplashLauncher
             menu.Items.Add(miOpacity);
             menu.Items.Add(_miAutoStart);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(miUninstall);
             menu.Items.Add(miExit);
 
             _tray.ContextMenuStrip = menu;
@@ -1163,6 +1167,36 @@ namespace AgySplashLauncher
                 }
             }
             catch { }
+        }
+
+        private void ConfirmAndUninstall()
+        {
+            var r = MessageBox.Show(
+                "确认彻底卸载 Antigravity Cyber Splash 吗？\n\n将停止守护进程、清除开机自启项、清理缓存并删除插件目录（不会影响 Antigravity 本体）。",
+                "卸载 Antigravity Cyber Splash",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (r != DialogResult.Yes) return;
+
+            try
+            {
+                string scriptPath = Path.Combine(_rootDir, "scripts", "uninstall.ps1");
+                string tempScript = Path.Combine(Path.GetTempPath(), "agy-splash-uninstall.ps1");
+                if (File.Exists(scriptPath))
+                {
+                    File.Copy(scriptPath, tempScript, true);
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + tempScript + "\" -Force",
+                        WindowStyle = ProcessWindowStyle.Hidden,
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    });
+                }
+            }
+            catch { }
+            ShutdownDaemon();
         }
 
         private void ShutdownDaemon()
