@@ -186,6 +186,13 @@
       <label class="check"><input type="checkbox" id="voiceToggle" checked /> 开机语音播报（自动完整播完）</label>
       <label class="check"><input type="checkbox" id="mechaFilterToggle" checked /> 机甲无线电声效滤波</label>
     </div>
+    <div class="field" style="margin-bottom:10px;">
+      <label>导入视频动画时的语音来源</label>
+      <select id="voiceSource">
+        <option value="video">使用导入动画原声（视频自带语音/音效）</option>
+        <option value="voice">使用原版默认开机语音（视频静音，改播下方所选语音）</option>
+      </select>
+    </div>
     <div class="row">
       <div class="field">
         <label>内置开机语音</label>

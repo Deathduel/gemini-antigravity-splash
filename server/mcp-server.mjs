@@ -53,6 +53,7 @@ const DEFAULT_CONFIG = {
   audio: {
     sfxEnabled: true,
     voiceEnabled: true,
+    voiceSource: "video",
     voicePreset: "cyber-zh",
     customVoicePath: "",
     mechaFilter: true,
@@ -245,7 +246,8 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
   let curPhase = "idle";
   let introStart = 0;
   let targetTotalMs = 3600;
-  let mediaCompleted = false;
+  let videoCompleted = false;
+  let voiceCompleted = true;
   const mediaEl = document.getElementById("mediaEl");
   const subBar = document.getElementById("subBar");
   const progressWrap = document.getElementById("progressWrap");
@@ -255,6 +257,13 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
 
   function postHost(m) { try { window.chrome.webview.postMessage(m); } catch (_) {} }
   function stopVoice() { try { if (activeVoice) { activeVoice.stop(); activeVoice = null; } } catch (_) {} }
+
+  function checkAllDone() {
+    if (curPhase !== "intro") return;
+    if (videoCompleted && voiceCompleted) {
+      setTimeout(() => postHost("intro-done"), 150);
+    }
+  }
 
   function applyCfg() {
     const cfg = init.config || {};
@@ -267,14 +276,17 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
 
   function tickProgress(now) {
     if (curPhase !== "intro") { rafId = 0; return; }
-    let ratio = 0;
+    const elapsed = now - introStart;
+    let totalMs = targetTotalMs;
     if (isVideo && mediaEl.duration > 0 && isFinite(mediaEl.duration)) {
-      ratio = mediaEl.currentTime / mediaEl.duration;
-    } else {
-      ratio = (now - introStart) / Math.max(1200, targetTotalMs);
-      if (!mediaCompleted && init.config?.audio?.voiceEnabled !== false) ratio = Math.min(0.98, ratio);
+      totalMs = Math.max(totalMs, mediaEl.duration * 1000);
     }
-    if (mediaCompleted) ratio = 1;
+    let ratio = elapsed / Math.max(1200, totalMs);
+    if (isVideo && voiceCompleted && mediaEl.duration > 0 && isFinite(mediaEl.duration)) {
+      ratio = mediaEl.currentTime / mediaEl.duration;
+    }
+    if (!(videoCompleted && voiceCompleted)) ratio = Math.min(0.98, ratio);
+    else ratio = 1;
     const clamped = Math.max(0, Math.min(1, ratio));
     progressFill.style.width = (clamped * 100).toFixed(1) + "%";
     pctText.textContent = Math.round(clamped * 100) + "%";
@@ -284,27 +296,39 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
   async function playVoice() {
     stopVoice();
     const audioCfg = init.config?.audio || {};
-    if (audioCfg.voiceEnabled === false) return;
+    if (audioCfg.voiceEnabled === false) {
+      voiceCompleted = true;
+      checkAllDone();
+      return;
+    }
+    voiceCompleted = false;
     const url = init.customVoiceUrl || ((init.audioBaseUrl || "https://audio.local/") + (audioCfg.voicePreset || "cyber-zh") + ".wav");
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
+      if (!AC) { voiceCompleted = true; checkAllDone(); return; }
       const ctx = new AC();
       const resp = await fetch(url);
-      if (!resp.ok) return;
+      if (!resp.ok) { voiceCompleted = true; checkAllDone(); return; }
       const decoded = await ctx.decodeAudioData(await resp.arrayBuffer());
       const minDur = Math.max(1600, Number(init.config?.introDurationMs || 3600));
-      targetTotalMs = Math.max(minDur, Math.ceil(decoded.duration * 1000) + 120 + 350);
+      targetTotalMs = Math.max(minDur, Math.ceil(decoded.duration * 1000) + 120 + 200);
       const src = ctx.createBufferSource();
       src.buffer = decoded;
       activeVoice = src;
       const g = ctx.createGain();
       g.gain.value = Math.max(0, Math.min(1, Number(audioCfg.volume ?? 0.85)));
-      src.connect(g); g.connect(ctx.destination);
+      if (audioCfg.mechaFilter !== false) {
+        const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 260;
+        const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 3800;
+        const peak = ctx.createBiquadFilter(); peak.type = "peaking"; peak.frequency.value = 1650; peak.Q.value = 2.2; peak.gain.value = 5.5;
+        src.connect(hp); hp.connect(lp); lp.connect(peak); peak.connect(g); g.connect(ctx.destination);
+      } else {
+        src.connect(g); g.connect(ctx.destination);
+      }
       postHost("media-playing");
-      src.onended = () => { activeVoice = null; mediaCompleted = true; setTimeout(() => postHost("intro-done"), 350); };
+      src.onended = () => { activeVoice = null; voiceCompleted = true; checkAllDone(); };
       src.start(ctx.currentTime + 0.12);
-    } catch (_) { mediaCompleted = true; postHost("intro-done"); }
+    } catch (_) { voiceCompleted = true; checkAllDone(); }
   }
 
   window.__agyUpdateConfig = (n) => { init = n || init; applyCfg(); };
@@ -320,19 +344,25 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
     if (curPhase === "intro") {
       introStart = performance.now();
       targetTotalMs = Math.max(1600, Number(init.config?.introDurationMs || 3600));
-      mediaCompleted = false;
       progressWrap.style.display = "flex";
       progressFill.style.width = "0%";
       pctText.textContent = "0%";
+      const audioCfg = init.config?.audio || {};
+      const useDefaultVoice = (audioCfg.voiceSource === "voice");
       if (isVideo) {
+        videoCompleted = false;
+        voiceCompleted = !useDefaultVoice;
         mediaEl.loop = false;
-        mediaEl.muted = false;
-        mediaEl.volume = Math.max(0, Math.min(1, Number((init.config?.audio?.volume) ?? 0.85)));
+        mediaEl.muted = useDefaultVoice || (audioCfg.voiceEnabled === false);
+        mediaEl.volume = Math.max(0, Math.min(1, Number(audioCfg.volume ?? 0.85)));
         mediaEl.currentTime = 0;
         postHost("media-playing");
-        mediaEl.onended = () => { mediaCompleted = true; setTimeout(() => postHost("intro-done"), 260); };
-        mediaEl.play().catch(() => { mediaCompleted = true; postHost("intro-done"); });
+        mediaEl.onended = () => { videoCompleted = true; checkAllDone(); };
+        mediaEl.play().catch(() => { videoCompleted = true; checkAllDone(); });
+        if (useDefaultVoice) playVoice();
       } else {
+        videoCompleted = true;
+        voiceCompleted = false;
         playVoice();
       }
       if (!rafId) rafId = requestAnimationFrame(tickProgress);
@@ -585,6 +615,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
             properties: {
               sfxEnabled: { type: "boolean" },
               voiceEnabled: { type: "boolean" },
+              voiceSource: { type: "string", enum: ["video", "voice"] },
               voicePreset: { type: "string" },
               customVoicePath: { type: "string" },
               mechaFilter: { type: "boolean" },

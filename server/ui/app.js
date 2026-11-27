@@ -98,6 +98,7 @@ function renderState(state) {
   $("sfxToggle").checked = audio.sfxEnabled !== false;
   $("voiceToggle").checked = audio.voiceEnabled !== false;
   $("mechaFilterToggle").checked = audio.mechaFilter !== false;
+  $("voiceSource").value = audio.voiceSource || "video";
   const volPct = Math.round((audio.volume ?? 0.85) * 100);
   $("volumeRange").value = volPct;
   $("volumeVal").textContent = `${volPct}%`;
@@ -129,6 +130,7 @@ function collectConfig() {
     audio: {
       sfxEnabled: $("sfxToggle").checked,
       voiceEnabled: $("voiceToggle").checked,
+      voiceSource: $("voiceSource").value,
       voicePreset: $("voicePreset").value,
       customVoicePath: $("customVoicePath").value.trim(),
       mechaFilter: $("mechaFilterToggle").checked,
@@ -167,7 +169,7 @@ $("keepAmbientToggle").addEventListener("change", (e) => {
   $("ambientOpacityWrap").classList.toggle("show", e.target.checked);
   scheduleLiveSave();
 });
-for (const id of ["enabledToggle", "playIntroToggle", "sfxToggle", "voiceToggle", "mechaFilterToggle", "voicePreset", "accentColor", "secondaryColor"]) {
+for (const id of ["enabledToggle", "playIntroToggle", "sfxToggle", "voiceToggle", "mechaFilterToggle", "voiceSource", "voicePreset", "accentColor", "secondaryColor"]) {
   $(id).addEventListener("change", scheduleLiveSave);
 }
 
