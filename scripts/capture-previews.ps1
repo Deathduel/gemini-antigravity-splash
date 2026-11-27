@@ -70,7 +70,7 @@ $tmpMecha = Join-Path $docsDir "_tmp_mecha.html"
 $mechaPatched = $mechaSrc.Replace("</head>", $mechaHead + "</head>").Replace("</body>", $mechaHook + "</body>")
 Set-Content -Path $tmpMecha -Value $mechaPatched -Encoding UTF8
 
-# 2. Create a static snapshot HTML of Cyber Splash v1.1 control panel with realistic state populated
+# 2. Create a static snapshot HTML of Cyber Splash v1.2 control panel with realistic state populated
 $panelTpl = Get-Content (Join-Path $root "server\ui\template.html") -Raw -Encoding UTF8
 $panelMock = @'
 <script>
@@ -94,6 +94,20 @@ $("voicePreset").innerHTML = `<option>中文 · 反重力核心上线（内置�
 $("tagline").value = "ANTIGRAVITY // NEURAL CORE";
 $("subtitle").value = "Antigravity neural core online. Gravity dampeners engaged.";
 $("neuralTextInput").value = "指挥官，反重力核心已上线，神经链路同步完成。";
+$("localClonerBadge").textContent = "本地 GPU F5-TTS 可一键部署";
+$("localClonerBadge").className = "badge active";
+const profiles = [
+  { id: "vp-katheryne", name: "凯瑟琳 · 冒险家协会", refText: "向着星辰与深渊，欢迎来到冒险家协会。", cloud: true, active: true },
+  { id: "vp-jarvis", name: "Mecha Tactical AI", refText: "Neural core initialized. All systems nominal.", cloud: false, active: false }
+];
+const vpGrid = $("voiceProfileGrid");
+profiles.forEach(p => {
+  const d = document.createElement("div");
+  d.className = "theme-card" + (p.active ? " active" : "");
+  d.innerHTML = `<div class="theme-top"><div class="theme-title">🎙 ${p.name}</div><span class="theme-tag">${p.cloud ? "云端已缓存" : "本地参考"}</span></div><div class="theme-id">${p.id}</div><div class="theme-desc">参考原文：${p.refText}</div>`;
+  vpGrid.appendChild(d);
+});
+$("cloneTextInput").value = "指挥官，反重力核心已全面启动，祝你今天写码顺利。";
 </script>
 '@
 $tmpPanel = Join-Path $docsDir "_tmp_panel.html"
@@ -109,7 +123,7 @@ $mechaUri = ([System.Uri]$tmpMecha).AbsoluteUri
 $panelUri = ([System.Uri]$tmpPanel).AbsoluteUri
 
 Start-Process -FilePath $edge -ArgumentList "--headless=new","--disable-gpu","--no-sandbox","--user-data-dir=`"$tmpProfile`"","--window-size=1280,720","--virtual-time-budget=2200","--screenshot=`"$mechaPng`"","`"$mechaUri`"" -Wait -NoNewWindow
-Start-Process -FilePath $edge -ArgumentList "--headless=new","--disable-gpu","--no-sandbox","--user-data-dir=`"$tmpProfile`"","--window-size=1120,1040","--virtual-time-budget=1500","--screenshot=`"$panelPng`"","`"$panelUri`"" -Wait -NoNewWindow
+Start-Process -FilePath $edge -ArgumentList "--headless=new","--disable-gpu","--no-sandbox","--user-data-dir=`"$tmpProfile`"","--window-size=1120,1860","--virtual-time-budget=1500","--screenshot=`"$panelPng`"","`"$panelUri`"" -Wait -NoNewWindow
 
 Remove-Item $tmpMecha, $tmpPanel, $tmpProfile -Recurse -Force -ErrorAction SilentlyContinue
 Get-Item $mechaPng, $panelPng | Select-Object Name, Length
