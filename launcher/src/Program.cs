@@ -793,7 +793,7 @@ namespace AgySplashLauncher
             core.SetVirtualHostNameToFolderMapping("splash.local", themeDir, CoreWebView2HostResourceAccessKind.Allow);
 
             SplashConfig effective = BuildEffectiveConfigForPlay();
-            string customVoiceUrl = MapSingleFile(core, "customvoice.local", effective.audio != null ? effective.audio.customVoicePath : "");
+            string customVoiceUrl = BuildAudioDataUrl(effective.audio != null ? effective.audio.customVoicePath : "");
             string customIntroVideoUrl = MapSingleFile(core, "customintro.local", effective.customIntroVideo);
             string customLoopVideoUrl = MapSingleFile(core, "customloop.local", effective.customLoopVideo);
 
@@ -831,6 +831,29 @@ namespace AgySplashLauncher
                     await core.ExecuteScriptAsync("window.AGY_SPLASH_INIT = " + json + "; if (window.__agyUpdateConfig) window.__agyUpdateConfig(window.AGY_SPLASH_INIT);");
                 }
                 catch { }
+            }
+        }
+
+        private static string BuildAudioDataUrl(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return "";
+            try
+            {
+                var fi = new FileInfo(filePath);
+                if (fi.Length == 0 || fi.Length > 15 * 1024 * 1024) return "";
+                string ext = Path.GetExtension(filePath).ToLowerInvariant();
+                string mime = "audio/mpeg";
+                if (ext == ".wav") mime = "audio/wav";
+                else if (ext == ".ogg") mime = "audio/ogg";
+                else if (ext == ".m4a") mime = "audio/mp4";
+                else if (ext == ".webm") mime = "audio/webm";
+                byte[] bytes = File.ReadAllBytes(filePath);
+                return "data:" + mime + ";base64," + Convert.ToBase64String(bytes);
+            }
+            catch (Exception ex)
+            {
+                Logger.Write("BuildAudioDataUrl error: " + ex.Message);
+                return "";
             }
         }
 

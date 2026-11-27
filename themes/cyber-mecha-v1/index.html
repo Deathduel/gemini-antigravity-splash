@@ -716,10 +716,27 @@
         setTimeout(() => postHost("intro-done"), 120);
       };
       src.start(ctx.currentTime + 0.14);
-    } catch (_) {
-      voiceStateEl.textContent = "STANDBY";
-      mediaCompleted = true;
-      postHost("intro-done");
+    } catch (e) {
+      postHost("err:voice:" + (e?.message || e));
+      // Fallback to HTMLAudioElement if WebAudio decode fails
+      try {
+        const el = new Audio(url);
+        el.volume = Math.max(0, Math.min(1, Number(audioCfg.volume ?? 0.85)));
+        el.onended = () => {
+          voiceStateEl.textContent = "COMPLETE";
+          voiceBusEl.textContent = "[LOCKED]";
+          mediaCompleted = true;
+          setTimeout(() => postHost("intro-done"), 120);
+        };
+        postHost("media-playing");
+        await el.play();
+        voiceStateEl.textContent = "TRANSMITTING";
+        voiceBusEl.textContent = "[TX ACTIVE]";
+      } catch (_) {
+        voiceStateEl.textContent = "STANDBY";
+        mediaCompleted = true;
+        postHost("intro-done");
+      }
     }
   }
 

@@ -332,6 +332,7 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
   let init = window.AGY_SPLASH_INIT || { config: { audio: {} }, audioBaseUrl: "https://audio.local/" };
   let activeVoice = null;
   let activeAudioCtx = null;
+  let activeHtmlAudio = null;
   let rafId = 0;
   let curPhase = "idle";
   let introStart = 0;
@@ -349,6 +350,7 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
   function stopVoice() {
     try { if (activeVoice) { activeVoice.stop(); activeVoice = null; } } catch (_) {}
     try { if (activeAudioCtx) { activeAudioCtx.close().catch(() => {}); activeAudioCtx = null; } } catch (_) {}
+    try { if (activeHtmlAudio) { activeHtmlAudio.pause(); activeHtmlAudio.src = ""; activeHtmlAudio = null; } } catch (_) {}
   }
   function stopAllAudio() {
     stopVoice();
@@ -394,6 +396,62 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
     rafId = requestAnimationFrame(tickProgress);
   }
 
+  async function playVoiceUrl(url, audioCfg) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) {
+      try {
+        const ctx = new AC();
+        activeAudioCtx = ctx;
+        if (ctx.state === "suspended") await ctx.resume();
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const decoded = await ctx.decodeAudioData(await resp.arrayBuffer());
+        const minDur = Math.max(1600, Number(init.config?.introDurationMs || 3600));
+        targetTotalMs = Math.max(minDur, Math.ceil(decoded.duration * 1000) + 120 + 200);
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        activeVoice = src;
+        const g = ctx.createGain();
+        g.gain.value = Math.max(0, Math.min(1, Number(audioCfg.volume ?? 0.85)));
+        if (audioCfg.mechaFilter !== false) {
+          const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 260;
+          const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 3800;
+          const peak = ctx.createBiquadFilter(); peak.type = "peaking"; peak.frequency.value = 1650; peak.Q.value = 2.2; peak.gain.value = 5.5;
+          src.connect(hp); hp.connect(lp); lp.connect(peak); peak.connect(g); g.connect(ctx.destination);
+        } else {
+          src.connect(g); g.connect(ctx.destination);
+        }
+        postHost("media-playing");
+        src.onended = () => { activeVoice = null; voiceCompleted = true; checkAllDone(); };
+        src.start(ctx.currentTime + 0.1);
+        return true;
+      } catch (e) {
+        postHost("err:webaudio:" + (e?.message || e));
+      }
+    }
+    // Fallback to HTMLAudioElement (handles all codecs like mp3/m4a reliably)
+    return new Promise((resolve) => {
+      try {
+        const el = new Audio(url);
+        activeHtmlAudio = el;
+        el.volume = Math.max(0, Math.min(1, Number(audioCfg.volume ?? 0.85)));
+        el.onloadedmetadata = () => {
+          if (el.duration > 0 && isFinite(el.duration)) {
+            const minDur = Math.max(1600, Number(init.config?.introDurationMs || 3600));
+            targetTotalMs = Math.max(minDur, Math.ceil(el.duration * 1000) + 250);
+          }
+        };
+        el.onended = () => { activeHtmlAudio = null; voiceCompleted = true; checkAllDone(); };
+        el.onerror = () => { activeHtmlAudio = null; resolve(false); };
+        postHost("media-playing");
+        el.play().then(() => resolve(true)).catch((err) => {
+          postHost("err:htmlaudio:" + (err?.message || err));
+          resolve(false);
+        });
+      } catch (_) { resolve(false); }
+    });
+  }
+
   async function playVoice() {
     stopVoice();
     const audioCfg = init.config?.audio || {};
@@ -403,34 +461,18 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
       return;
     }
     voiceCompleted = false;
-    const url = init.customVoiceUrl || ((init.audioBaseUrl || "https://audio.local/") + (audioCfg.voicePreset || "cyber-zh") + ".wav");
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) { voiceCompleted = true; checkAllDone(); return; }
-      const ctx = new AC();
-      activeAudioCtx = ctx;
-      const resp = await fetch(url);
-      if (!resp.ok) { voiceCompleted = true; checkAllDone(); return; }
-      const decoded = await ctx.decodeAudioData(await resp.arrayBuffer());
-      const minDur = Math.max(1600, Number(init.config?.introDurationMs || 3600));
-      targetTotalMs = Math.max(minDur, Math.ceil(decoded.duration * 1000) + 120 + 200);
-      const src = ctx.createBufferSource();
-      src.buffer = decoded;
-      activeVoice = src;
-      const g = ctx.createGain();
-      g.gain.value = Math.max(0, Math.min(1, Number(audioCfg.volume ?? 0.85)));
-      if (audioCfg.mechaFilter !== false) {
-        const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 260;
-        const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 3800;
-        const peak = ctx.createBiquadFilter(); peak.type = "peaking"; peak.frequency.value = 1650; peak.Q.value = 2.2; peak.gain.value = 5.5;
-        src.connect(hp); hp.connect(lp); lp.connect(peak); peak.connect(g); g.connect(ctx.destination);
-      } else {
-        src.connect(g); g.connect(ctx.destination);
-      }
-      postHost("media-playing");
-      src.onended = () => { activeVoice = null; voiceCompleted = true; checkAllDone(); };
-      src.start(ctx.currentTime + 0.12);
-    } catch (_) { voiceCompleted = true; checkAllDone(); }
+    const builtinUrl = (init.audioBaseUrl || "https://audio.local/") + (audioCfg.voicePreset || "cyber-zh") + ".wav";
+    let ok = false;
+    if (init.customVoiceUrl) {
+      ok = await playVoiceUrl(init.customVoiceUrl, audioCfg);
+    }
+    if (!ok) {
+      ok = await playVoiceUrl(builtinUrl, audioCfg);
+    }
+    if (!ok) {
+      voiceCompleted = true;
+      checkAllDone();
+    }
   }
 
   window.__agyUpdateConfig = (n) => { init = n || init; applyCfg(); };
