@@ -4,6 +4,8 @@
 )
 
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 
 # Use a hidden topmost owner form so the OpenFileDialog always pops up in front of Antigravity
@@ -20,18 +22,19 @@ $dlg.CheckFileExists = $true
 $dlg.Multiselect = $false
 
 if ($Kind -eq "voice") {
-    $dlg.Title = "选择自定义开机语音文件"
-    $dlg.Filter = "音频文件 (*.wav;*.mp3;*.ogg;*.m4a)|*.wav;*.mp3;*.ogg;*.m4a|所有文件 (*.*)|*.*"
+    $dlg.Title = "Select Boot Voice Audio"
+    $dlg.Filter = "Audio (*.wav;*.mp3;*.ogg;*.m4a)|*.wav;*.mp3;*.ogg;*.m4a|All Files (*.*)|*.*"
 } else {
-    $dlg.Title = "导入开机动画（支持视频 / GIF / 图片 / HTML）"
-    $dlg.Filter = "所有支持格式 (*.mp4;*.webm;*.mov;*.gif;*.webp;*.png;*.jpg;*.jpeg;*.svg;*.html)|*.mp4;*.webm;*.mov;*.gif;*.webp;*.png;*.jpg;*.jpeg;*.svg;*.html|视频 (*.mp4;*.webm;*.mov)|*.mp4;*.webm;*.mov|动图与图片 (*.gif;*.webp;*.png;*.jpg;*.svg)|*.gif;*.webp;*.png;*.jpg;*.svg|网页动画 (*.html)|*.html|所有文件 (*.*)|*.*"
+    $dlg.Title = "Import Boot Animation (Video / GIF / Image / HTML)"
+    $dlg.Filter = "Supported (*.mp4;*.webm;*.mov;*.gif;*.webp;*.png;*.jpg;*.jpeg;*.svg;*.html)|*.mp4;*.webm;*.mov;*.gif;*.webp;*.png;*.jpg;*.jpeg;*.svg;*.html|Video (*.mp4;*.webm;*.mov)|*.mp4;*.webm;*.mov|Image/GIF (*.gif;*.webp;*.png;*.jpg;*.svg)|*.gif;*.webp;*.png;*.jpg;*.svg|HTML (*.html)|*.html|All Files (*.*)|*.*"
 }
 
 $res = $dlg.ShowDialog($owner)
 $owner.Dispose()
 
 if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.FileName) {
-    [PSCustomObject]@{ cancelled = $false; path = $dlg.FileName } | ConvertTo-Json -Compress
+    $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($dlg.FileName))
+    [PSCustomObject]@{ cancelled = $false; pathBase64 = $b64 } | ConvertTo-Json -Compress
 } else {
-    [PSCustomObject]@{ cancelled = $true; path = "" } | ConvertTo-Json -Compress
+    [PSCustomObject]@{ cancelled = $true; pathBase64 = "" } | ConvertTo-Json -Compress
 }

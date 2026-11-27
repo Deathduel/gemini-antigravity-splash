@@ -155,7 +155,11 @@ function runNativeFilePicker(kind) {
           return;
         }
         try {
-          resolve(JSON.parse((stdout || "").trim() || '{"cancelled":true}'));
+          const parsed = JSON.parse((stdout || "").trim() || '{"cancelled":true}');
+          if (parsed.pathBase64) {
+            parsed.path = Buffer.from(parsed.pathBase64, "base64").toString("utf8");
+          }
+          resolve(parsed);
         } catch {
           resolve({ cancelled: true });
         }

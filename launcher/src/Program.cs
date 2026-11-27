@@ -999,11 +999,11 @@ namespace AgySplashLauncher
                 }
             }
 
-            // Intro timer check: never cut off active voice/video mid-sentence!
+            // Intro timer check: never cut off active voice/video mid-playback!
             if (_phase == OverlayPhase.Intro)
             {
                 int minDur = Math.Max(1400, _config.introDurationMs);
-                int hardMaxDur = Math.Max(minDur + 8000, 15000);
+                int hardMaxDur = _waitingForMedia ? 60000 : Math.Max(minDur + 8000, 15000);
                 long elapsed = _introClock.ElapsedMilliseconds;
                 bool mediaFinished = !_waitingForMedia || _mediaDoneSignal;
                 if ((elapsed >= minDur && mediaFinished) || elapsed >= hardMaxDur)
