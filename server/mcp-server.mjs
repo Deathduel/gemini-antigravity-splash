@@ -499,6 +499,63 @@ function sendControlCommand(action, theme = "") {
   return cmd;
 }
 
+function launchDaemonDetachedViaScheduler(args) {
+  return new Promise((resolve) => {
+    const escapedExe = LAUNCHER_EXE.replace(/'/g, "''");
+    const escapedCwd = path.dirname(LAUNCHER_EXE).replace(/'/g, "''");
+    const argStr = args
+      .map((a) => (/\s|"/.test(a) ? `"${String(a).replace(/"/g, '\\"')}"` : String(a)))
+      .join(" ")
+      .replace(/'/g, "''");
+
+    // Register & run a one-shot interactive scheduled task so Windows Task Scheduler (svchost)
+    // owns the daemon process — completely OUTSIDE Antigravity's Job Object!
+    const ps = `
+      $ErrorActionPreference = 'Stop'
+      $svc = New-Object -ComObject Schedule.Service
+      $svc.Connect()
+      $folder = $svc.GetFolder('\\')
+      $td = $svc.NewTask(0)
+      $td.Settings.Enabled = $true
+      $td.Settings.StopIfGoingOnBatteries = $false
+      $td.Settings.DisallowStartIfOnBatteries = $false
+      $td.Settings.ExecutionTimeLimit = 'PT0S'
+      $td.Settings.MultipleInstances = 2
+      $td.Principal.LogonType = 3
+      $act = $td.Actions.Create(0)
+      $act.Path = '${escapedExe}'
+      $act.Arguments = '${argStr}'
+      $act.WorkingDirectory = '${escapedCwd}'
+      $folder.RegisterTaskDefinition('AntigravityCyberSplashDaemon', $td, 6, $null, $null, 3) | Out-Null
+      $folder.GetTask('AntigravityCyberSplashDaemon').Run($null) | Out-Null
+      Write-Output 'SCHED_OK'
+    `;
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+      { windowsHide: true, timeout: 10000 },
+      (err, stdout, stderr) => {
+        if (!err && (stdout || "").includes("SCHED_OK")) {
+          resolve({ ok: true, mode: "started-independent-daemon" });
+        } else {
+          // Fallback to standard detached spawn if Task Scheduler is unavailable
+          try {
+            const child = spawn(LAUNCHER_EXE, args, {
+              cwd: path.dirname(LAUNCHER_EXE),
+              detached: true,
+              stdio: "ignore",
+            });
+            child.unref();
+            resolve({ ok: true, mode: "started-daemon-fallback", pid: child.pid, note: stderr || err?.message });
+          } catch (e) {
+            resolve({ ok: false, error: e.message });
+          }
+        }
+      }
+    );
+  });
+}
+
 async function ensureDaemonAndCommand(action, theme = "") {
   if (!fs.existsSync(LAUNCHER_EXE)) {
     return { ok: false, error: `Daemon executable missing: ${LAUNCHER_EXE}` };
@@ -514,16 +571,12 @@ async function ensureDaemonAndCommand(action, theme = "") {
   const args = ["--data-dir", DATA_DIR];
   if (action === "play-intro") args.push("--play-now");
   if (theme) args.push("--theme", theme);
-  const child = spawn(LAUNCHER_EXE, args, {
-    cwd: path.dirname(LAUNCHER_EXE),
-    detached: true,
-    stdio: "ignore",
-  });
-  child.unref();
+
+  const launchRes = await launchDaemonDetachedViaScheduler(args);
   if (action === "start-ambient") {
     setTimeout(() => sendControlCommand("start-ambient", theme), 900);
   }
-  return { ok: true, mode: "started-daemon", pid: child.pid, action };
+  return { ...launchRes, action };
 }
 
 async function buildFullState() {

@@ -21,8 +21,9 @@ Write-Host "[1/5] 停止托盘守护进程..."
 Get-Process -Name "agy-splash-launcher" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 400
 
-Write-Host "[2/5] 清理 Windows 开机自启注册表项..."
+Write-Host "[2/5] 清理 Windows 开机自启注册表项与计划任务..."
 Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "AntigravityCyberSplash" -ErrorAction SilentlyContinue
+schtasks.exe /Delete /TN "AntigravityCyberSplashDaemon" /F 2>$null | Out-Null
 
 Write-Host "[3/5] 还原可能被接管的快捷方式..."
 $shortcutScript = Join-Path $pluginDir "scripts\manage-shortcut.ps1"

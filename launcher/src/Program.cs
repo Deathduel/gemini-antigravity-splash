@@ -143,6 +143,10 @@ namespace AgySplashLauncher
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
+                if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 262144)
+                {
+                    File.WriteAllText(LogPath, "", Encoding.UTF8);
+                }
                 File.AppendAllText(LogPath, DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine, Encoding.UTF8);
             }
             catch { }
@@ -280,8 +284,9 @@ namespace AgySplashLauncher
         private string _loadedTheme = "";
         private OverlayPhase _phase = OverlayPhase.Idle;
         private IntPtr _targetHwnd = IntPtr.Zero;
+        private IntPtr _sessionMainHwnd = IntPtr.Zero;
         private bool _hasPlayedForCurrentSession = false;
-        private int _zeroProcessTicks = 0;
+        private int _closedTicks = 0;
         private bool _overlayVisible = false;
         private bool _mediaDoneSignal = false;
         private bool _waitingForMedia = false;
@@ -324,9 +329,9 @@ namespace AgySplashLauncher
             SetupWatcher();
             SetupTimers();
 
-            // If Antigravity process is already running when daemon starts, mark current session as already played
-            // so returning to an existing Antigravity window will never replay the boot animation.
-            _hasPlayedForCurrentSession = IsAntigravityProcessRunning();
+            // Record existing Antigravity window if already open when daemon starts
+            _sessionMainHwnd = FindAntigravityMainWindow();
+            _hasPlayedForCurrentSession = (_sessionMainHwnd != IntPtr.Zero) || IsAntigravityProcessRunning();
 
             // Kick off WebView2 initialization immediately
             InitializeWebViewAsync(playNow);
@@ -729,16 +734,30 @@ namespace AgySplashLauncher
             if (!_webReady || !_config.enabled) return;
 
             bool procRunning = IsAntigravityProcessRunning();
-            if (!procRunning)
+            // Even when minimized / hidden on another virtual desktop, Native.IsWindow(_sessionMainHwnd) stays TRUE.
+            // It only becomes FALSE when the user actually closes/exits the Antigravity window!
+            bool sessionWindowStillAlive = (_sessionMainHwnd != IntPtr.Zero) && Native.IsWindow(_sessionMainHwnd);
+
+            if (!procRunning || (_hasPlayedForCurrentSession && _sessionMainHwnd != IntPtr.Zero && !sessionWindowStillAlive))
             {
-                _zeroProcessTicks++;
-                // Require ~1.8s with zero Antigravity processes before considering the app truly exited
-                if (_zeroProcessTicks >= 4)
+                // Double-check no other Antigravity top-level window replaced it immediately
+                IntPtr otherWin = procRunning ? FindAntigravityMainWindow() : IntPtr.Zero;
+                if (otherWin != IntPtr.Zero)
+                {
+                    _sessionMainHwnd = otherWin;
+                    _closedTicks = 0;
+                    return;
+                }
+
+                _closedTicks++;
+                // Require ~1.4s with Antigravity closed before re-arming for the next launch
+                if (_closedTicks >= 3)
                 {
                     if (_hasPlayedForCurrentSession)
                     {
                         _hasPlayedForCurrentSession = false;
-                        Logger.Write("Antigravity process fully exited; armed for next cold start.");
+                        _sessionMainHwnd = IntPtr.Zero;
+                        Logger.Write("Antigravity window/process closed; armed for next cold launch.");
                     }
                     if (_phase != OverlayPhase.Idle)
                     {
@@ -748,15 +767,16 @@ namespace AgySplashLauncher
                 return;
             }
 
-            _zeroProcessTicks = 0;
+            _closedTicks = 0;
 
-            // Already played for this running Antigravity session: never replay when minimizing/restoring/switching back
+            // Already played for this running Antigravity window: never replay on minimize/restore/alt-tab
             if (_hasPlayedForCurrentSession) return;
 
             IntPtr found = FindAntigravityMainWindow();
             if (found != IntPtr.Zero)
             {
                 _hasPlayedForCurrentSession = true;
+                _sessionMainHwnd = found;
                 _targetHwnd = found;
                 Logger.Write("Detected cold Antigravity launch! hwnd=" + found);
                 if (_config.playIntroOnLaunch)
@@ -780,6 +800,7 @@ namespace AgySplashLauncher
                 return;
             }
             _targetHwnd = hwnd;
+            _sessionMainHwnd = hwnd;
             _hasPlayedForCurrentSession = true;
             string theme = string.IsNullOrEmpty(themeOverride) ? _config.theme : themeOverride;
             await StartIntroOnTarget(hwnd, theme);
@@ -791,6 +812,7 @@ namespace AgySplashLauncher
             IntPtr hwnd = FindAntigravityMainWindow();
             if (hwnd == IntPtr.Zero) return;
             _targetHwnd = hwnd;
+            _sessionMainHwnd = hwnd;
             _hasPlayedForCurrentSession = true;
             await StartAmbientOnTarget(hwnd);
         }
