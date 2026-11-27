@@ -579,6 +579,21 @@
     try { if (activeVoiceSource) { activeVoiceSource.stop(); activeVoiceSource = null; } } catch (_) {}
   }
 
+  function stopAllAudio() {
+    stopVoice();
+    try {
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+        analyser = null;
+        freqData = null;
+      }
+    } catch (_) {}
+    try { introVideo.pause(); introVideo.muted = true; } catch (_) {}
+  }
+
+  window.__agyStopAudio = stopAllAudio;
+
   function getMasterGain(ctx, scale = 1.0) {
     const g = ctx.createGain();
     const vol = Math.max(0, Math.min(1, Number((init.config?.audio?.volume) ?? 0.85)));
@@ -874,7 +889,7 @@
     loopVideo.pause(); loopVideo.classList.remove("active");
 
     if (phase === "idle") {
-      stopVoice();
+      stopAllAudio();
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       return;
     }

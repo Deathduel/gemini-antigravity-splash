@@ -467,7 +467,7 @@ namespace AgySplashLauncher
 
             _skipPill = new SkipPillForm();
             var __ = _skipPill.Handle;
-            _skipPill.SkipClicked += () => FinishIntroAndTransition();
+            _skipPill.SkipClicked += () => FinishIntroAndTransition(true);
         }
 
         private async void InitializeWebViewAsync(bool playNowOnReady)
@@ -519,7 +519,7 @@ namespace AgySplashLauncher
                     }
                     else if (msg == "skip" && _phase == OverlayPhase.Intro)
                     {
-                        FinishIntroAndTransition();
+                        FinishIntroAndTransition(true);
                     }
                 };
 
@@ -864,10 +864,21 @@ namespace AgySplashLauncher
             Logger.Write("Started Ambient Loop on hwnd=" + hwnd + " alpha=" + targetAlpha);
         }
 
-        private void FinishIntroAndTransition()
+        private void FinishIntroAndTransition(bool skipped = false)
         {
             if (_phase != OverlayPhase.Intro) return;
             _skipPill.Hide();
+
+            if (skipped && _webReady)
+            {
+                // Immediately silence boot voice, SFX, and video on user skip
+                try
+                {
+                    _overlay.WebView.CoreWebView2.ExecuteScriptAsync(
+                        "if (window.__agyStopAudio) window.__agyStopAudio(); else if (window.__agySetPhase) window.__agySetPhase('idle');");
+                }
+                catch { }
+            }
 
             if (_config.keepAmbientLoop)
             {
@@ -878,8 +889,15 @@ namespace AgySplashLauncher
                 }
                 catch { }
                 double target = ClampOpacity(_config.ambientOpacity);
-                RampAlpha(target, 650, null);
-                Logger.Write("Intro -> Ambient transition, targetAlpha=" + target);
+                RampAlpha(target, skipped ? 220 : 650, null);
+                Logger.Write("Intro -> Ambient transition, targetAlpha=" + target + " skipped=" + skipped);
+            }
+            else if (skipped)
+            {
+                // User clicked Skip: stop audio immediately and dismiss overlay right away
+                _phase = OverlayPhase.FadingOut;
+                RampAlpha(0.0, 150, () => StopOverlay(false));
+                Logger.Write("Intro skipped -> audio stopped & immediate close.");
             }
             else
             {

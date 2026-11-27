@@ -242,6 +242,7 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
 (function(){
   let init = window.AGY_SPLASH_INIT || { config: { audio: {} }, audioBaseUrl: "https://audio.local/" };
   let activeVoice = null;
+  let activeAudioCtx = null;
   let rafId = 0;
   let curPhase = "idle";
   let introStart = 0;
@@ -256,7 +257,17 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
   const isVideo = ${isVideo ? "true" : "false"};
 
   function postHost(m) { try { window.chrome.webview.postMessage(m); } catch (_) {} }
-  function stopVoice() { try { if (activeVoice) { activeVoice.stop(); activeVoice = null; } } catch (_) {} }
+  function stopVoice() {
+    try { if (activeVoice) { activeVoice.stop(); activeVoice = null; } } catch (_) {}
+    try { if (activeAudioCtx) { activeAudioCtx.close().catch(() => {}); activeAudioCtx = null; } } catch (_) {}
+  }
+  function stopAllAudio() {
+    stopVoice();
+    if (isVideo) {
+      try { mediaEl.pause(); mediaEl.muted = true; } catch (_) {}
+    }
+  }
+  window.__agyStopAudio = stopAllAudio;
 
   function checkAllDone() {
     if (curPhase !== "intro") return;
@@ -307,6 +318,7 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) { voiceCompleted = true; checkAllDone(); return; }
       const ctx = new AC();
+      activeAudioCtx = ctx;
       const resp = await fetch(url);
       if (!resp.ok) { voiceCompleted = true; checkAllDone(); return; }
       const decoded = await ctx.decodeAudioData(await resp.arrayBuffer());

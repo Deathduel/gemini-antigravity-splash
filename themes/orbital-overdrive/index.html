@@ -85,6 +85,12 @@
 (function(){
   let init = window.AGY_SPLASH_INIT || { config: { audio: {} }, audioBaseUrl: "https://audio.local/" };
   let activeVoice = null;
+  let activeAudioCtx = null;
+  function stopAllAudio() {
+    try { if (activeVoice) { activeVoice.stop(); activeVoice = null; } } catch (_) {}
+    try { if (activeAudioCtx) { activeAudioCtx.close().catch(() => {}); activeAudioCtx = null; } } catch (_) {}
+  }
+  window.__agyStopAudio = stopAllAudio;
   let rafId = 0;
   let introStart = 0;
   let targetTotalMs = 3600;
@@ -120,11 +126,12 @@
   }
 
   async function playAudio() {
-    try { if (activeVoice) { activeVoice.stop(); activeVoice = null; } } catch (_) {}
+    stopAllAudio();
     const audioCfg = init.config?.audio || {};
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const ctx = new AC();
+    activeAudioCtx = ctx;
     const vol = Math.max(0, Math.min(1, Number(audioCfg.volume ?? 0.85)));
     if (audioCfg.sfxEnabled !== false) {
       const now = ctx.currentTime;
