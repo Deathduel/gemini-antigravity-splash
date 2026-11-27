@@ -1,8 +1,8 @@
 {
   "name": "antigravity-splash",
   "displayName": "Antigravity Cyber Splash",
-  "version": "1.1.0",
-  "description": "Zero-intrusion cyberpunk mecha startup animation, Edge Neural AI boot voice generator & custom animation importer for Antigravity.",
+  "version": "1.2.0",
+  "description": "Zero-intrusion cyberpunk mecha startup animation, Edge Neural AI voice & zero-shot voice cloning studio, and custom animation importer for Antigravity.",
   "author": {
     "name": "Deathduel",
     "url": "https://github.com/Deathduel"

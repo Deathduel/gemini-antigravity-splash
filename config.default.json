@@ -25,5 +25,12 @@
     "customVoicePath": "",
     "mechaFilter": true,
     "volume": 0.85
+  },
+  "voiceClone": {
+    "provider": "siliconflow",
+    "apiKey": "",
+    "baseUrl": "",
+    "activeProfileId": "",
+    "localApiUrl": "http://127.0.0.1:9880/tts"
   }
 }

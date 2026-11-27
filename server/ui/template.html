@@ -74,7 +74,7 @@
   .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
   .field label { font-size: 12px; color: var(--fg2); display: flex; justify-content: space-between; }
   .inline-input { display: flex; gap: 8px; }
-  input[type="text"], input[type="time"], select {
+  input[type="text"], input[type="password"], input[type="time"], select {
     background: var(--bg); color: var(--fg); border: 1px solid var(--border);
     border-radius: 6px; padding: 7px 10px; font-size: 12.5px; width: 100%;
   }
@@ -116,7 +116,7 @@
 </head>
 <body>
   <div class="header">
-    <h1><span class="dot"></span>Antigravity Cyber Splash <span class="ver-pill">v1.1</span></h1>
+    <h1><span class="dot"></span>Antigravity Cyber Splash <span class="ver-pill">v1.2</span></h1>
     <span class="badge" id="daemonBadge">检测中...</span>
   </div>
 
@@ -271,6 +271,69 @@
     </div>
     <div class="actions" style="margin-top:8px;">
       <button class="btn" id="saveBtn">💾 保存文字/路径设置</button>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">05 // 🧬 音色学习与声音克隆工坊（上传 3~15 秒参考语音 → 克隆生成任意开机台词）</div>
+      <span class="badge" id="localClonerBadge">检测本地 GPU 引擎...</span>
+    </div>
+
+    <!-- Step 1: Learn a reference voice -->
+    <div class="sub-box">
+      <div class="sub-box-title">STEP 1 // 导入一段参考语音进行音色学习</div>
+      <div class="row">
+        <div class="field" style="margin-bottom:0;">
+          <label>音色名称（自定义，如：凯瑟琳 / 贾维斯）</label>
+          <input type="text" id="learnProfileName" placeholder="例如：凯瑟琳" />
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>参考语音里说的原文（强烈建议填写，显著提升音色还原度）</label>
+          <input type="text" id="learnProfileRefText" placeholder="例如：向着星辰与深渊，欢迎来到冒险家协会。" />
+        </div>
+      </div>
+      <div class="actions" style="margin-top:10px;">
+        <button class="btn accent" id="learnVoiceBtn">🎙 选择参考语音并学习建档（.wav / .mp3 / .ogg / .m4a）</button>
+      </div>
+    </div>
+
+    <!-- Learned voice profile cards -->
+    <div class="field">
+      <label>已学习的音色库（点击选中要克隆的音色）</label>
+      <div class="theme-grid" id="voiceProfileGrid"></div>
+    </div>
+
+    <!-- Step 2: Select cloning backend & synthesize -->
+    <div class="sub-box" style="margin-top:12px;">
+      <div class="sub-box-title">STEP 2 // 选择克隆引擎并输入新台词生成语音</div>
+      <div class="row">
+        <div class="field" style="margin-bottom:0;">
+          <label>声音克隆引擎</label>
+          <select id="cloneProvider">
+            <option value="siliconflow">硅基流动 CosyVoice2-0.5B（云端 · 国内直连推荐）</option>
+            <option value="fish-audio">Fish Audio（云端 · 二次元/游戏角色音色极强）</option>
+            <option value="local-f5tts">本地 NVIDIA GPU 离线克隆（F5-TTS · 免费无限）</option>
+            <option value="local-gptsovits">本地 GPT-SoVITS HTTP API（http://127.0.0.1:9880/tts）</option>
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:0;" id="cloneApiKeyWrap">
+          <label>云端 API Key（仅存在本机，不上传 Git）</label>
+          <input type="password" id="cloneApiKey" placeholder="输入 SiliconFlow 或 Fish Audio API Key" />
+        </div>
+        <div class="field" style="margin-bottom:0;display:none;" id="cloneLocalUrlWrap">
+          <label>本地 GPT-SoVITS API 地址</label>
+          <input type="text" id="cloneLocalApiUrl" placeholder="http://127.0.0.1:9880/tts" />
+        </div>
+      </div>
+      <div class="field" style="margin-top:10px;margin-bottom:8px;">
+        <label>要让这个音色说的新开机台词</label>
+        <div class="inline-input">
+          <input type="text" id="cloneTargetText" placeholder="输入新台词，例如：欢迎回来，旅行者，反重力终端已启动。" />
+          <button class="btn primary" id="cloneGenBtn">🧬 克隆生成并设为开机语音</button>
+        </div>
+      </div>
+      <div class="hint" id="cloneProviderHint">提示：云端引擎填好 API Key 即可 3 秒出声；如需在本地 RTX 显卡免费离线克隆，运行一次插件脚本 <code>scripts\setup-local-cloner.ps1</code> 即可自动部署隔离 F5-TTS 环境。</div>
     </div>
   </div>
 

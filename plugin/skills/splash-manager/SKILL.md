@@ -13,6 +13,9 @@ Manages the zero-intrusion cyberpunk mecha startup animation plugin (`antigravit
 - `get_splash_status`: Returns current config, built-in and imported themes, voices, and tray daemon / auto-start status.
 - `update_splash_config`: Updates `theme`, `playIntroOnLaunch`, `keepAmbientLoop`, `randomOnLaunch`, `lowMemoryIdle`, `mediaFit` (`cover`/`contain`), `quietHours` (`{enabled, start, end}`), `ambientOpacity`, `introDurationMs`, `tagline`, `subtitle`, `accentColor`, `secondaryColor`, and `audio` (`sfxEnabled`, `voiceEnabled`, `voiceSource`: `"voice"` | `"video"`, `voicePreset`, `customVoicePath`, `mechaFilter`, `volume`).
 - `generate_neural_voice`: Synthesizes custom Chinese/English boot voice text via Edge Neural TTS (`zh-CN-YunxiNeural`, `zh-CN-XiaoxiaoNeural`, `zh-CN-YunjianNeural`, `en-US-GuyNeural`, `en-US-AriaNeural`) with automatic offline Windows SAPI fallback and sets it active.
+- `learn_voice_profile`: Imports a 3–15s reference voice sample (via native file picker or `filePath`) with `name` and `refText` transcript into the reusable voice profile library.
+- `delete_voice_profile`: Removes a saved voice profile by `profileId`.
+- `clone_voice_speech`: Synthesizes custom boot voice text in the voice of a learned profile using `siliconflow` (CosyVoice2-0.5B), `fish-audio`, `local-f5tts` (local NVIDIA GPU), or `local-gptsovits`.
 - `import_animation`: Opens a native Windows file picker (or takes `filePath`) to import `.mp4`/`.webm`/`.mov`/`.gif`/`.webp`/`.png`/`.jpg`/`.svg`/`.html` as a switchable boot animation.
 - `import_voice`: Opens a native Windows file picker (or takes `filePath`) to import a custom `.wav`/`.mp3`/`.ogg`/`.m4a` boot voice.
 - `delete_imported_theme`: Deletes an imported animation theme by `themeId`.

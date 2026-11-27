@@ -24,9 +24,16 @@ const PLUGIN_ROOT = parseArg("--plugin-root", path.resolve(__dirname, ".."));
 const DATA_DIR = parseArg("--data-dir", path.join(PLUGIN_ROOT, "data"));
 const IMPORTED_THEMES_DIR = path.join(DATA_DIR, "imported_themes");
 const IMPORTED_VOICES_DIR = path.join(DATA_DIR, "imported_voices");
+const VOICE_PROFILES_DIR = path.join(DATA_DIR, "voice_profiles");
+const LOCAL_CLONER_VENV = path.join(
+  process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || "", "AppData", "Local"),
+  "AgySplashLauncher",
+  "cloner-venv"
+);
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(IMPORTED_THEMES_DIR, { recursive: true });
 fs.mkdirSync(IMPORTED_VOICES_DIR, { recursive: true });
+fs.mkdirSync(VOICE_PROFILES_DIR, { recursive: true });
 
 const CONFIG_PATH = path.join(DATA_DIR, "config.json");
 const CONTROL_PATH = path.join(DATA_DIR, "control.json");
@@ -68,6 +75,13 @@ const DEFAULT_CONFIG = {
     mechaFilter: true,
     volume: 0.85,
   },
+  voiceClone: {
+    provider: "siliconflow", // "siliconflow" | "fish-audio" | "local-f5tts" | "local-gptsovits"
+    apiKey: "",
+    baseUrl: "",
+    activeProfileId: "",
+    localApiUrl: "http://127.0.0.1:9880/tts",
+  },
 };
 
 function mergeConfig(base, patch) {
@@ -75,6 +89,7 @@ function mergeConfig(base, patch) {
   const out = { ...base, ...patch };
   out.audio = { ...(base.audio || {}), ...(patch.audio || {}) };
   out.quietHours = { ...(base.quietHours || {}), ...(patch.quietHours || {}) };
+  out.voiceClone = { ...(base.voiceClone || {}), ...(patch.voiceClone || {}) };
   return out;
 }
 
@@ -608,6 +623,267 @@ function deleteImportedTheme(themeId) {
   return true;
 }
 
+// ===== Voice Profile Library & Zero-Shot Voice Cloning Studio =====
+
+function getLocalF5TtsCli() {
+  const venvCli = path.join(LOCAL_CLONER_VENV, "Scripts", "f5-tts_infer-cli.exe");
+  if (fs.existsSync(venvCli)) return venvCli;
+  return "";
+}
+
+function listVoiceProfiles() {
+  if (!fs.existsSync(VOICE_PROFILES_DIR)) return [];
+  return fs
+    .readdirSync(VOICE_PROFILES_DIR, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => {
+      const pPath = path.join(VOICE_PROFILES_DIR, d.name, "profile.json");
+      if (!fs.existsSync(pPath)) return null;
+      try {
+        const meta = JSON.parse(fs.readFileSync(pPath, "utf8"));
+        if (!meta.refAudioPath || !fs.existsSync(meta.refAudioPath)) return null;
+        return meta;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+function learnVoiceProfile(sourcePath, displayName = "", refText = "") {
+  if (!sourcePath || !fs.existsSync(sourcePath)) {
+    throw new Error(`找不到参考语音文件: ${sourcePath}`);
+  }
+  const ext = path.extname(sourcePath).toLowerCase() || ".wav";
+  const allowed = [".wav", ".mp3", ".ogg", ".m4a", ".flac"];
+  if (!allowed.includes(ext)) {
+    throw new Error(`不支持的音频格式: ${ext}（支持 .wav/.mp3/.ogg/.m4a/.flac）`);
+  }
+  const name = (displayName || "").trim() || path.basename(sourcePath, ext);
+  const id = `vp-${sanitizeId(name).replace(/^custom-/, "")}`;
+  const dir = path.join(VOICE_PROFILES_DIR, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const destAudio = path.join(dir, `ref${ext}`);
+  fs.copyFileSync(sourcePath, destAudio);
+
+  const profile = {
+    id,
+    name,
+    refAudioPath: destAudio,
+    originalFile: path.basename(sourcePath),
+    refText: (refText || "").trim(),
+    siliconflowUri: "",
+    createdAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(dir, "profile.json"), JSON.stringify(profile, null, 2), "utf8");
+
+  const cfg = mergeConfig(readConfig(), { voiceClone: { activeProfileId: id } });
+  writeConfig(cfg);
+  return profile;
+}
+
+function updateVoiceProfileMeta(profileId, patch) {
+  const dir = path.join(VOICE_PROFILES_DIR, path.basename(profileId));
+  const pPath = path.join(dir, "profile.json");
+  if (!fs.existsSync(pPath)) throw new Error(`未找到音色档案: ${profileId}`);
+  const cur = JSON.parse(fs.readFileSync(pPath, "utf8"));
+  const next = { ...cur, ...patch };
+  fs.writeFileSync(pPath, JSON.stringify(next, null, 2), "utf8");
+  return next;
+}
+
+function deleteVoiceProfile(profileId) {
+  const dir = path.join(VOICE_PROFILES_DIR, path.basename(profileId));
+  if (!fs.existsSync(dir)) return false;
+  fs.rmSync(dir, { recursive: true, force: true });
+  const cfg = readConfig();
+  if (cfg.voiceClone?.activeProfileId === profileId) {
+    cfg.voiceClone.activeProfileId = "";
+    writeConfig(cfg);
+  }
+  return true;
+}
+
+function guessAudioMime(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".wav") return "audio/wav";
+  if (ext === ".ogg") return "audio/ogg";
+  if (ext === ".m4a") return "audio/mp4";
+  if (ext === ".flac") return "audio/flac";
+  return "audio/mpeg";
+}
+
+async function cloneVoiceWithSiliconFlow(profile, text, vcCfg) {
+  const apiKey = (vcCfg.apiKey || "").trim();
+  if (!apiKey) throw new Error("请先填写 SiliconFlow (硅基流动) API Key，或切换为本地 GPU (F5-TTS) 引擎");
+  const baseUrl = (vcCfg.baseUrl || "https://api.siliconflow.cn").replace(/\/+$/, "");
+  const model = "FunAudioLLM/CosyVoice2-0.5B";
+
+  let voiceUri = profile.siliconflowUri || "";
+  if (!voiceUri) {
+    if (!profile.refText) {
+      throw new Error("硅基流动 CosyVoice2 首次学习音色需要填写「参考语音里说的原文」以准确对齐音色");
+    }
+    const audioBytes = fs.readFileSync(profile.refAudioPath);
+    const form = new FormData();
+    form.append("file", new Blob([audioBytes], { type: guessAudioMime(profile.refAudioPath) }), path.basename(profile.refAudioPath));
+    form.append("model", model);
+    form.append("customName", profile.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48));
+    form.append("text", profile.refText);
+
+    const upResp = await fetch(`${baseUrl}/v1/uploads/audio/voice`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+    });
+    if (!upResp.ok) {
+      const errTxt = await upResp.text();
+      throw new Error(`硅基流动上传音色失败 (${upResp.status}): ${errTxt.slice(0, 240)}`);
+    }
+    const upJson = await upResp.json();
+    voiceUri = upJson.uri || upJson.voice || "";
+    if (!voiceUri) throw new Error("硅基流动未返回有效音色 URI");
+    updateVoiceProfileMeta(profile.id, { siliconflowUri: voiceUri });
+  }
+
+  const spResp = await fetch(`${baseUrl}/v1/audio/speech`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      input: text,
+      voice: voiceUri,
+      response_format: "mp3",
+      sample_rate: 32000,
+    }),
+  });
+  if (!spResp.ok) {
+    const errTxt = await spResp.text();
+    throw new Error(`硅基流动合成语音失败 (${spResp.status}): ${errTxt.slice(0, 240)}`);
+  }
+  const buf = Buffer.from(await spResp.arrayBuffer());
+  const outPath = path.join(IMPORTED_VOICES_DIR, `clone-sf-${Date.now().toString(36)}.mp3`);
+  fs.writeFileSync(outPath, buf);
+  return { engine: "siliconflow-cosyvoice2", savedPath: outPath };
+}
+
+async function cloneVoiceWithFishAudio(profile, text, vcCfg) {
+  const apiKey = (vcCfg.apiKey || "").trim();
+  if (!apiKey) throw new Error("请先填写 Fish Audio API Key");
+  const baseUrl = (vcCfg.baseUrl || "https://api.fish.audio").replace(/\/+$/, "");
+  const refB64 = fs.readFileSync(profile.refAudioPath).toString("base64");
+
+  const resp = await fetch(`${baseUrl}/v1/tts`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      text,
+      format: "mp3",
+      references: [{ audio: refB64, text: profile.refText || "" }],
+    }),
+  });
+  if (!resp.ok) {
+    const errTxt = await resp.text();
+    throw new Error(`Fish Audio 克隆失败 (${resp.status}): ${errTxt.slice(0, 240)}`);
+  }
+  const buf = Buffer.from(await resp.arrayBuffer());
+  const outPath = path.join(IMPORTED_VOICES_DIR, `clone-fish-${Date.now().toString(36)}.mp3`);
+  fs.writeFileSync(outPath, buf);
+  return { engine: "fish-audio", savedPath: outPath };
+}
+
+async function cloneVoiceWithLocalF5Tts(profile, text) {
+  const cli = getLocalF5TtsCli();
+  if (!cli) {
+    throw new Error(
+      "本地 F5-TTS 尚未安装。请先运行一次 scripts\\setup-local-cloner.ps1（将在隔离环境安装 PyTorch CUDA + F5-TTS），或切换为硅基流动 / Fish Audio 云端引擎。"
+    );
+  }
+  const outName = `clone-f5-${Date.now().toString(36)}.wav`;
+  const outPath = path.join(IMPORTED_VOICES_DIR, outName);
+  const args = [
+    "--model", "F5TTS_v1_Base",
+    "--ref_audio", profile.refAudioPath,
+    "--ref_text", profile.refText || "",
+    "--gen_text", text,
+    "--output_dir", IMPORTED_VOICES_DIR,
+    "--output_file", outName,
+  ];
+  await new Promise((resolve, reject) => {
+    execFile(cli, args, { windowsHide: true, timeout: 180000 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`本地 F5-TTS 推理失败: ${(stderr || err.message).slice(0, 300)}`));
+      else resolve(stdout);
+    });
+  });
+  if (!fs.existsSync(outPath)) throw new Error("本地 F5-TTS 未生成输出音频文件");
+  return { engine: "local-f5tts-gpu", savedPath: outPath };
+}
+
+async function cloneVoiceWithLocalGptSovits(profile, text, vcCfg) {
+  const apiUrl = (vcCfg.localApiUrl || "http://127.0.0.1:9880/tts").trim();
+  const isZh = /[\u4e00-\u9fa5]/.test(text);
+  const isRefZh = /[\u4e00-\u9fa5]/.test(profile.refText || text);
+  const resp = await fetch(apiUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text,
+      text_lang: isZh ? "zh" : "en",
+      ref_audio_path: profile.refAudioPath,
+      prompt_text: profile.refText || "",
+      prompt_lang: isRefZh ? "zh" : "en",
+      media_type: "wav",
+    }),
+  });
+  if (!resp.ok) {
+    const errTxt = await resp.text();
+    throw new Error(`本地 GPT-SoVITS API 调用失败 (${resp.status}): ${errTxt.slice(0, 240)}`);
+  }
+  const buf = Buffer.from(await resp.arrayBuffer());
+  const outPath = path.join(IMPORTED_VOICES_DIR, `clone-gsv-${Date.now().toString(36)}.wav`);
+  fs.writeFileSync(outPath, buf);
+  return { engine: "local-gptsovits", savedPath: outPath };
+}
+
+async function cloneVoiceSpeech(profileId, text, providerOverride = "") {
+  const cleanText = String(text || "").trim();
+  if (!cleanText) throw new Error("请输入要生成的开机台词文本");
+
+  const cfg = readConfig();
+  const vcCfg = cfg.voiceClone || {};
+  const targetProfileId = profileId || vcCfg.activeProfileId;
+  const profiles = listVoiceProfiles();
+  const profile = profiles.find((p) => p.id === targetProfileId);
+  if (!profile) throw new Error("请先上传并学习一段参考语音，再点击生成");
+
+  const provider = providerOverride || vcCfg.provider || "siliconflow";
+  let result;
+  if (provider === "siliconflow") {
+    result = await cloneVoiceWithSiliconFlow(profile, cleanText, vcCfg);
+  } else if (provider === "fish-audio") {
+    result = await cloneVoiceWithFishAudio(profile, cleanText, vcCfg);
+  } else if (provider === "local-f5tts") {
+    result = await cloneVoiceWithLocalF5Tts(profile, cleanText);
+  } else if (provider === "local-gptsovits") {
+    result = await cloneVoiceWithLocalGptSovits(profile, cleanText, vcCfg);
+  } else {
+    throw new Error(`未知的声音克隆引擎: ${provider}`);
+  }
+
+  const nextCfg = mergeConfig(readConfig(), {
+    audio: { customVoicePath: result.savedPath, voiceEnabled: true, voiceSource: "voice" },
+    voiceClone: { activeProfileId: profile.id, provider },
+  });
+  writeConfig(nextCfg);
+  return { ...result, profileName: profile.name, profileId: profile.id };
+}
+
 async function getDaemonStatus() {
   const raw = await runPs(
     `$p = Get-Process -Name 'agy-splash-launcher' -ErrorAction SilentlyContinue; ` +
@@ -722,6 +998,7 @@ async function buildFullState() {
   const config = readConfig();
   const themes = listThemes();
   const voices = listVoices();
+  const voiceProfiles = listVoiceProfiles();
   const daemon = await getDaemonStatus();
   return {
     config,
@@ -730,12 +1007,15 @@ async function buildFullState() {
     launcherExe: LAUNCHER_EXE,
     themes,
     voices,
+    voiceProfiles,
+    localClonerReady: Boolean(getLocalF5TtsCli()),
+    localClonerScript: path.join(PLUGIN_ROOT, "scripts", "setup-local-cloner.ps1"),
     daemon,
   };
 }
 
 const server = new Server(
-  { name: "antigravity-splash", version: "1.1.0" },
+  { name: "antigravity-splash", version: "1.2.0" },
   { capabilities: { tools: {}, resources: {} } }
 );
 
@@ -825,6 +1105,58 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
               volume: { type: "number" },
             },
           },
+          voiceClone: {
+            type: "object",
+            properties: {
+              provider: { type: "string", enum: ["siliconflow", "fish-audio", "local-f5tts", "local-gptsovits"] },
+              apiKey: { type: "string" },
+              baseUrl: { type: "string" },
+              activeProfileId: { type: "string" },
+              localApiUrl: { type: "string" },
+            },
+          },
+        },
+      },
+      _meta: { ui: { visibility: ["model", "app"] } },
+    },
+    {
+      name: "learn_voice_profile",
+      title: "Learn Reference Voice Profile",
+      description: "Import a 3-15s reference voice sample (via native Windows file picker or filePath) and save it as a reusable cloned voice profile.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          filePath: { type: "string", description: "Optional path to reference audio (.wav/.mp3/.ogg/.m4a/.flac). Opens file picker if omitted." },
+          name: { type: "string", description: "Display name for the learned voice profile (e.g. '凯瑟琳', 'Jarvis')." },
+          refText: { type: "string", description: "Transcript of what is spoken in the reference voice sample." },
+        },
+      },
+      _meta: { ui: { visibility: ["model", "app"] } },
+    },
+    {
+      name: "delete_voice_profile",
+      title: "Delete Learned Voice Profile",
+      description: "Remove a saved reference voice profile by profileId.",
+      inputSchema: {
+        type: "object",
+        required: ["profileId"],
+        properties: {
+          profileId: { type: "string" },
+        },
+      },
+      _meta: { ui: { visibility: ["model", "app"] } },
+    },
+    {
+      name: "clone_voice_speech",
+      title: "Clone Voice from Learned Profile",
+      description: "Synthesize custom boot speech text in the voice of a learned reference profile using SiliconFlow CosyVoice2, Fish Audio, Local F5-TTS GPU, or Local GPT-SoVITS.",
+      inputSchema: {
+        type: "object",
+        required: ["text"],
+        properties: {
+          text: { type: "string", description: "Target boot voice line to synthesize in the cloned voice." },
+          profileId: { type: "string", description: "ID of the learned voice profile (defaults to activeProfileId)." },
+          provider: { type: "string", enum: ["siliconflow", "fish-audio", "local-f5tts", "local-gptsovits"] },
         },
       },
       _meta: { ui: { visibility: ["model", "app"] } },
@@ -939,6 +1271,42 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     return {
       content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
       structuredContent: { generated: res, state },
+    };
+  }
+
+  if (name === "learn_voice_profile") {
+    let targetPath = (args.filePath || "").trim();
+    if (!targetPath) {
+      const picked = await runNativeFilePicker("voice");
+      if (picked.cancelled || !picked.path) {
+        const state = await buildFullState();
+        return { content: [{ type: "text", text: "Voice learning cancelled." }], structuredContent: { cancelled: true, state } };
+      }
+      targetPath = picked.path;
+    }
+    const profile = learnVoiceProfile(targetPath, args.name || "", args.refText || "");
+    const state = await buildFullState();
+    return {
+      content: [{ type: "text", text: `Learned voice profile: ${profile.name} (${profile.id})` }],
+      structuredContent: { profile, state },
+    };
+  }
+
+  if (name === "delete_voice_profile") {
+    const ok = deleteVoiceProfile(args.profileId);
+    const state = await buildFullState();
+    return {
+      content: [{ type: "text", text: ok ? `Deleted voice profile ${args.profileId}` : `Profile not found: ${args.profileId}` }],
+      structuredContent: { deleted: ok, state },
+    };
+  }
+
+  if (name === "clone_voice_speech") {
+    const res = await cloneVoiceSpeech(args.profileId || "", args.text, args.provider || "");
+    const state = await buildFullState();
+    return {
+      content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+      structuredContent: { cloned: res, state },
     };
   }
 

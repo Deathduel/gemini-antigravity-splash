@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Antigravity Cyber Splash", version: "1.1.0" }, {});
+const app = new App({ name: "Antigravity Cyber Splash", version: "1.2.0" }, {});
 let currentState = null;
 let livePushTimer = null;
 const $ = (id) => document.getElementById(id);
@@ -118,6 +118,73 @@ function renderState(state) {
     if (v.id === audio.voicePreset) opt.selected = true;
     voiceSelect.appendChild(opt);
   }
+
+  // Voice Cloning Studio state
+  const vc = cfg.voiceClone || {};
+  $("cloneProvider").value = vc.provider || "siliconflow";
+  $("cloneApiKey").value = vc.apiKey || "";
+  $("cloneLocalApiUrl").value = vc.localApiUrl || "http://127.0.0.1:9880/tts";
+  syncCloneProviderFields();
+
+  const clonerBadge = $("localClonerBadge");
+  if (state.localClonerReady) {
+    clonerBadge.textContent = "本地 F5-TTS GPU 已就绪";
+    clonerBadge.className = "badge active";
+  } else {
+    clonerBadge.textContent = "云端可用 · 本地 F5-TTS 未安装";
+    clonerBadge.className = "badge";
+  }
+
+  const vpGrid = $("voiceProfileGrid");
+  vpGrid.innerHTML = "";
+  const profiles = state.voiceProfiles || [];
+  if (profiles.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "hint";
+    empty.textContent = "暂无已学习音色。请在上方 STEP 1 填写名称/原文并选择一段 3~15 秒的参考音频。";
+    vpGrid.appendChild(empty);
+  } else {
+    for (const p of profiles) {
+      const card = document.createElement("div");
+      card.className = "theme-card" + (vc.activeProfileId === p.id ? " active" : "");
+      card.innerHTML = `
+        <div class="theme-top">
+          <div class="theme-title">🎙 ${p.name}</div>
+          <span class="theme-tag">${p.siliconflowUri ? "已同步云端" : "已建档"}</span>
+        </div>
+        <div class="theme-id">${p.originalFile || p.id}</div>
+        <div class="theme-desc">${p.refText ? "原文：" + p.refText : "（未填写参考原文）"}</div>
+      `;
+      card.onclick = () => {
+        cfg.voiceClone = { ...(cfg.voiceClone || {}), activeProfileId: p.id };
+        renderState(state);
+        scheduleLiveSave();
+        showToast(`已选中音色：${p.name}`);
+      };
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "del-btn";
+      delBtn.textContent = "删除此音色";
+      delBtn.onclick = async (ev) => {
+        ev.stopPropagation();
+        try {
+          const res = await app.callServerTool({ name: "delete_voice_profile", arguments: { profileId: p.id } });
+          if (res?.structuredContent?.state) renderState(res.structuredContent.state);
+          showToast(`已删除音色：${p.name}`);
+        } catch (e) {
+          showToast("删除失败: " + e.message, true);
+        }
+      };
+      card.appendChild(delBtn);
+      vpGrid.appendChild(card);
+    }
+  }
+}
+
+function syncCloneProviderFields() {
+  const p = $("cloneProvider").value;
+  $("cloneApiKeyWrap").style.display = (p === "siliconflow" || p === "fish-audio") ? "flex" : "none";
+  $("cloneLocalUrlWrap").style.display = (p === "local-gptsovits") ? "flex" : "none";
 }
 
 function collectConfig() {
@@ -149,6 +216,12 @@ function collectConfig() {
       mechaFilter: $("mechaFilterToggle").checked,
       volume: Number($("volumeRange").value) / 100,
     },
+    voiceClone: {
+      provider: $("cloneProvider").value,
+      apiKey: $("cloneApiKey").value.trim(),
+      activeProfileId: currentState?.config?.voiceClone?.activeProfileId || "",
+      localApiUrl: $("cloneLocalApiUrl").value.trim() || "http://127.0.0.1:9880/tts",
+    },
   };
 }
 
@@ -172,10 +245,69 @@ $("quietToggle").addEventListener("change", (e) => { $("quietRangeWrap").classLi
 for (const id of [
   "enabledToggle", "playIntroToggle", "randomToggle", "lowMemToggle", "mediaFit",
   "quietStart", "quietEnd", "sfxToggle", "voiceToggle", "mechaFilterToggle",
-  "voiceSource", "voicePreset", "accentColor", "secondaryColor"
+  "voiceSource", "voicePreset", "accentColor", "secondaryColor",
+  "cloneProvider", "cloneApiKey", "cloneLocalApiUrl"
 ]) {
-  $(id).addEventListener("change", scheduleLiveSave);
+  $(id).addEventListener("change", () => {
+    if (id === "cloneProvider") syncCloneProviderFields();
+    scheduleLiveSave();
+  });
 }
+
+$("learnVoiceBtn").addEventListener("click", async () => {
+  try {
+    showToast("请在弹出的文件框中选择 3~15 秒的参考语音...");
+    const res = await app.callServerTool({
+      name: "learn_voice_profile",
+      arguments: {
+        name: $("learnProfileName").value.trim(),
+        refText: $("learnProfileRefText").value.trim(),
+      },
+    });
+    const sc = res?.structuredContent;
+    if (sc?.state) renderState(sc.state);
+    if (sc?.cancelled) showToast("已取消音色导入");
+    else if (sc?.profile) {
+      $("learnProfileName").value = "";
+      $("learnProfileRefText").value = "";
+      showToast(`已学习并建档音色：${sc.profile.name}`);
+    }
+  } catch (e) {
+    showToast("音色学习失败: " + e.message, true);
+  }
+});
+
+$("cloneGenBtn").addEventListener("click", async () => {
+  const text = $("cloneTargetText").value.trim();
+  if (!text) {
+    showToast("请先输入要克隆生成的新开机台词", true);
+    return;
+  }
+  const btn = $("cloneGenBtn");
+  btn.disabled = true;
+  btn.textContent = "⏳ 正在克隆生成语音...";
+  try {
+    await saveConfig(true);
+    const res = await app.callServerTool({
+      name: "clone_voice_speech",
+      arguments: {
+        text,
+        profileId: currentState?.config?.voiceClone?.activeProfileId || "",
+        provider: $("cloneProvider").value,
+      },
+    });
+    const sc = res?.structuredContent;
+    if (sc?.state) renderState(sc.state);
+    if (sc?.cloned) {
+      showToast(`已用「${sc.cloned.profileName}」克隆生成并设为开机语音（${sc.cloned.engine}）`);
+    }
+  } catch (e) {
+    showToast("克隆失败: " + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🧬 克隆生成并设为开机语音";
+  }
+});
 
 $("saveBtn").addEventListener("click", () => saveConfig(false).catch((e) => showToast("保存失败: " + e.message, true)));
 
