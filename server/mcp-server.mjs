@@ -545,6 +545,19 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
 </html>`;
 }
 
+// 每次导入使用带内容哈希的唯一文件名，避免 WebView2 按相同 URL (splash.local/media.mp4) 命中旧缓存而播放旧动画
+function copyUniqueMediaAsset(sourcePath, destDir, ext) {
+  const hash = crypto.createHash("sha256").update(fs.readFileSync(sourcePath)).digest("hex").slice(0, 10);
+  const assetName = `media-${hash}-${Date.now().toString(36)}${ext}`;
+  for (const f of fs.readdirSync(destDir)) {
+    if (/^media[-.]/i.test(f)) {
+      try { fs.rmSync(path.join(destDir, f), { force: true }); } catch {}
+    }
+  }
+  fs.copyFileSync(sourcePath, path.join(destDir, assetName));
+  return assetName;
+}
+
 function importAnimationFile(sourcePath, customName = "") {
   if (!sourcePath || !fs.existsSync(sourcePath)) {
     throw new Error(`找不到文件: ${sourcePath}`);
@@ -561,13 +574,11 @@ function importAnimationFile(sourcePath, customName = "") {
 
   if (videoExts.includes(ext)) {
     kind = "video";
-    const assetName = `media${ext}`;
-    fs.copyFileSync(sourcePath, path.join(destDir, assetName));
+    const assetName = copyUniqueMediaAsset(sourcePath, destDir, ext);
     fs.writeFileSync(path.join(destDir, "index.html"), buildMediaWrapperHtml(assetName, "video", baseName), "utf8");
   } else if (imgExts.includes(ext)) {
     kind = "image";
-    const assetName = `media${ext}`;
-    fs.copyFileSync(sourcePath, path.join(destDir, assetName));
+    const assetName = copyUniqueMediaAsset(sourcePath, destDir, ext);
     fs.writeFileSync(path.join(destDir, "index.html"), buildMediaWrapperHtml(assetName, "image", baseName), "utf8");
   } else if (ext === ".html" || ext === ".htm") {
     kind = "html";

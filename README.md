@@ -202,7 +202,8 @@ gemini-antigravity-splash/
 - **v1.2.0**：
   - 新增「🧬 音色学习与声音克隆工坊」，支持 3~15 秒参考语音建档及 4 种克隆后端（SiliconFlow CosyVoice2 / Fish Audio / 本地 NVIDIA GPU F5-TTS / 本地 GPT-SoVITS）；
   - 新增隔离环境一键安装脚本 `setup-local-cloner.ps1`；
-  - 优化本地语音导入：选中 `imported_voices` 中已有语音或重复导入同内容音频时自动按路径与 SHA-256 去重复用，不再产生多余副本；配置文件读取兼容 UTF-8 BOM。
+  - 优化本地语音导入：选中 `imported_voices` 中已有语音或重复导入同内容音频时自动按路径与 SHA-256 去重复用，不再产生多余副本；配置文件读取兼容 UTF-8 BOM；
+  - 修复重新导入动画后仍播放旧动画：导入的视频/图片改用带内容哈希的唯一文件名（`media-<hash>-<ts>.mp4`），避免 WebView2 按同一 URL 命中旧缓存。
 - **v1.1.0**：新增 Edge AI 神经语音生成、随机轮播、深夜勿扰静音时段、空闲释放 WebView2 省内存模式、全局 `Esc` 秒跳过静音、任务计划脱离 Job Object 保活、休眠唤醒 4 秒防误触与 Per-Monitor DPI V2 跨屏适配。
 - **v1.0.0**：首发零侵入贴窗守护进程、`cyber-mecha-v1` / `orbital-overdrive` 主题、自定义动画与语音导入、MCP App 面板与一键零残留卸载。
 
