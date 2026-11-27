@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
@@ -598,14 +599,60 @@ function importAnimationFile(sourcePath, customName = "") {
   return manifest;
 }
 
+function sha256File(filePath) {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+function isInsideDir(filePath, dirPath) {
+  const rel = path.relative(path.resolve(dirPath), path.resolve(filePath));
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
 function importVoiceFile(sourcePath) {
   if (!sourcePath || !fs.existsSync(sourcePath)) {
     throw new Error(`找不到音频文件: ${sourcePath}`);
   }
-  const ext = path.extname(sourcePath).toLowerCase();
-  const safeName = `${sanitizeId(path.basename(sourcePath, ext))}${ext}`;
-  const destPath = path.join(IMPORTED_VOICES_DIR, safeName);
-  fs.copyFileSync(sourcePath, destPath);
+  const resolvedSrc = path.resolve(sourcePath);
+  const ext = path.extname(resolvedSrc).toLowerCase();
+  let destPath = resolvedSrc;
+
+  // 1. If user picked a file already inside imported_voices, reuse it directly without duplicating
+  if (!isInsideDir(resolvedSrc, IMPORTED_VOICES_DIR)) {
+    const srcStat = fs.statSync(resolvedSrc);
+    const srcHash = sha256File(resolvedSrc);
+    let existingMatch = "";
+
+    // 2. Deduplicate by size + SHA-256 if identical audio was already imported
+    for (const entry of fs.readdirSync(IMPORTED_VOICES_DIR, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      if (path.extname(entry.name).toLowerCase() !== ext) continue;
+      const candidate = path.join(IMPORTED_VOICES_DIR, entry.name);
+      try {
+        if (fs.statSync(candidate).size === srcStat.size && sha256File(candidate) === srcHash) {
+          existingMatch = candidate;
+          break;
+        }
+      } catch {}
+    }
+
+    if (existingMatch) {
+      destPath = existingMatch;
+    } else {
+      const rawBase = path
+        .basename(resolvedSrc, ext)
+        .replace(/^(custom-)+/i, "")
+        .replace(/[^a-zA-Z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 40) || "voice";
+      let candidate = path.join(IMPORTED_VOICES_DIR, `${rawBase}${ext}`);
+      if (fs.existsSync(candidate)) {
+        candidate = path.join(IMPORTED_VOICES_DIR, `${rawBase}-${srcHash.slice(0, 6)}${ext}`);
+      }
+      fs.copyFileSync(resolvedSrc, candidate);
+      destPath = candidate;
+    }
+  }
+
   const cfg = mergeConfig(readConfig(), { audio: { customVoicePath: destPath, voiceEnabled: true, voiceSource: "voice" } });
   writeConfig(cfg);
   return destPath;
