@@ -118,7 +118,7 @@ namespace AgySplashLauncher
     {
         public bool sfxEnabled = true;
         public bool voiceEnabled = true;
-        public string voiceSource = "video"; // "video" | "voice"
+        public string voiceSource = "voice"; // "voice" | "video"
         public string voicePreset = "cyber-zh";
         public string customVoicePath = "";
         public bool mechaFilter = true;

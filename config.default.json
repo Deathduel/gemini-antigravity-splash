@@ -12,7 +12,7 @@
   "audio": {
     "sfxEnabled": true,
     "voiceEnabled": true,
-    "voiceSource": "video",
+    "voiceSource": "voice",
     "voicePreset": "cyber-zh",
     "customVoicePath": "",
     "mechaFilter": true,

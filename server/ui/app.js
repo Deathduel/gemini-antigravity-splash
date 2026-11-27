@@ -98,7 +98,7 @@ function renderState(state) {
   $("sfxToggle").checked = audio.sfxEnabled !== false;
   $("voiceToggle").checked = audio.voiceEnabled !== false;
   $("mechaFilterToggle").checked = audio.mechaFilter !== false;
-  $("voiceSource").value = audio.voiceSource || "video";
+  $("voiceSource").value = audio.voiceSource || "voice";
   const volPct = Math.round((audio.volume ?? 0.85) * 100);
   $("volumeRange").value = volPct;
   $("volumeVal").textContent = `${volPct}%`;

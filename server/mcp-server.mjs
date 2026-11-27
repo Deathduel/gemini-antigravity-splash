@@ -53,7 +53,7 @@ const DEFAULT_CONFIG = {
   audio: {
     sfxEnabled: true,
     voiceEnabled: true,
-    voiceSource: "video",
+    voiceSource: "voice",
     voicePreset: "cyber-zh",
     customVoicePath: "",
     mechaFilter: true,
@@ -348,7 +348,7 @@ function buildMediaWrapperHtml(mediaFileName, mediaKind, displayName) {
       progressFill.style.width = "0%";
       pctText.textContent = "0%";
       const audioCfg = init.config?.audio || {};
-      const useDefaultVoice = (audioCfg.voiceSource === "voice");
+      const useDefaultVoice = (audioCfg.voiceSource !== "video");
       if (isVideo) {
         videoCompleted = false;
         voiceCompleted = !useDefaultVoice;
